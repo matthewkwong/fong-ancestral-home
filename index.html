@@ -323,7 +323,29 @@
   #erasePanel button { background:#ffffff1c; color:#f3efe8; border:1px solid #ffffff2a; border-radius:6px; padding:4px 9px; cursor:pointer; font-size:12px; }
   #erasePanel button:hover { background:#ffffff30; }
   #eraseBtn.on { background:#ff6b6b; color:var(--on-accent); }
-  body.erasing canvas { cursor:crosshair; }
+  #erasePanel .seg { display:inline-flex; } #erasePanel .seg button { border-radius:0; } #erasePanel .seg button:first-child { border-radius:6px 0 0 6px; } #erasePanel .seg button:last-child { border-radius:0 6px 6px 0; margin-left:-1px; }
+  #erasePanel .seg button.on { background:#ffc35c; color:#1a1a1a; border-color:#ffc35c; }
+  #erasePanel button.danger { background:#ff6b6b; border-color:#ff6b6b; color:var(--on-accent); font-weight:600; } #erasePanel button:disabled { opacity:.4; cursor:default; } #erasePanel small { opacity:.6; }
+  #erasePanel { width:400px; }
+  #erasePanel .eSec { display:grid; grid-template-columns:52px 1fr; gap:6px 8px; align-items:start; padding:7px 0 2px; margin-top:7px; border-top:1px solid #ffffff14; }
+  #erasePanel .eSec[hidden] { display:none; }
+  #erasePanel .eLab { color:#9a958c; font-size:11px; text-transform:uppercase; letter-spacing:.05em; padding-top:5px; }
+  #erasePanel .eCtl { display:flex; flex-wrap:wrap; gap:7px 8px; align-items:center; }
+  #erasePanel .eSl { display:flex; align-items:center; gap:7px; } #erasePanel .eSl input[type=range] { width:120px; }
+  #erasePanel .dims { display:flex; gap:7px; flex-wrap:wrap; align-items:center; } #erasePanel .dims label { display:flex; gap:4px; align-items:center; }
+  #erasePanel .dl { width:46px; color:#9a958c; font-size:11px; } #erasePanel small.wide { flex-basis:100%; line-height:1.35; }
+  #erasePanel input[type=number] { width:62px; background:#0008; color:inherit; border:1px solid #ffffff30; border-radius:6px; padding:3px 4px; font:inherit; }
+  #erasePanel label.scrub { cursor:ew-resize; } #erasePanel label.scrub input { cursor:text; } body.scrubbing, body.scrubbing * { user-select:none !important; cursor:ew-resize !important; }
+  body.erasing.boxtool canvas { cursor:crosshair; }
+  /* Erase mode: no chapter list, and the controls hint folds into the "?" like in the visitor preview */
+  body.erasing #pts, body.erasing #ptsBtn { display:none !important; }
+  body.erasing #hintQ { opacity:1; visibility:visible; transform:none; pointer-events:auto; }
+  body.erasing:not(.hint-open) #hint { opacity:0; visibility:hidden; transform:translateY(-6px); }
+  body.erasing #hint { left:58px; }
+  #brushCur.rem { border-style:dashed; border-color:#ff6b6b; background:#ff6b6b22; }
+  #brushCur { position:fixed; z-index:3; pointer-events:none; border:2px solid #ffc35c; background:#ffc35c22; border-radius:50%; transform:translate(-50%,-50%); display:none; }
+  #brushCur.show { display:block; }
+  body.erasing canvas { cursor:none; }
   /* with the Erase panel open at the bottom right, keep the Points list and the camera preview clear of it */
   body.erasing #pts { max-height:calc(100vh - 62px - 96px - 200px); }
   body.erasing #pip, body.erasing #pipChip { bottom:calc(310px + var(--gh)); }
@@ -366,6 +388,8 @@
   #speedPanel [hidden] { display:none; }
   #speedPanel #speedCv { position:relative; inset:auto; flex:1 1 0; width:100%; height:auto; min-height:0; display:block; touch-action:none; cursor:default; }
   body.erasing #speedBtn, body:not(.editing):not(.erasing) #speedBtn { display:none; }
+  /* Erase mode: just the scene and the erase panel. Hide the other tools, the timeline track and the path drawn in the scene */
+  body.erasing #paceBtn, body.erasing #ctBtn, body.erasing #ctPanel, body.erasing #speedBtn, body.erasing #speedPanel, body.erasing #ui, body.erasing #vtl { display:none !important; }
   #speedBtn.on { background:var(--ch-now); color:var(--on-accent); }
 </style>
 </head>
@@ -451,11 +475,34 @@
   <div id="vert"><button id="upBtn">Up</button><button id="dnBtn">Down</button></div>
 
   <div id="coords" hidden></div>
+  <div id="brushCur"></div>
   <div id="erasePanel" hidden>
-    <div class="eHead"><b>Erase splats</b><span id="eraseCount">0 marked</span></div>
-    <div class="eRow">Click a stray splat. It disappears right away so you can see the result. Nothing is saved until you press Save.</div>
-    <div class="eRow"><label>Ball size <input type="range" id="eraseR" min="0.05" max="1.5" step="0.05" value="0.3"></label><span id="eraseRv">0.30 m</span></div>
-    <div class="eRow"><button id="eraseUndo" title="Ctrl+Z or Backspace">Undo</button><button id="eraseRedo" title="Ctrl+Y or Ctrl+Shift+Z">Redo</button><button id="eraseClear">Clear all</button><button id="eraseSave">Save now</button><button id="eraseDone">Save & done (K)</button></div>
+    <div class="eHead"><b>Select and delete</b><span id="eraseCount">0 selected · 0 deleted</span></div>
+    <div class="eRow" id="eraseHelp"></div>
+    <div class="eSec"><span class="eLab">Tool</span><div class="eCtl"><span class="seg" id="eraseTool"><button data-t="brush" class="on" title="Paint over splats (B)">Brush (B)</button><button data-t="box" title="A cube that selects everything inside it (N)">Box (N)</button></span></div></div>
+    <div class="eSec" id="secBrush"><span class="eLab">Brush</span><div class="eCtl">
+      <span class="seg" id="eraseMode"><button data-m="add" class="on" title="Add to the selection (X switches, Ctrl flips while held)">Select</button><button data-m="rem" title="Take splats out of the selection (X)">Deselect</button></span>
+      <label class="eSl"><input type="range" id="eraseR" min="8" max="200" step="1" value="40"><span id="eraseRv">40 px</span></label><small>[ ] resizes</small>
+    </div></div>
+    <div class="eSec" id="secBox" hidden><span class="eLab">Box</span><div class="eCtl">
+      <span class="seg" id="boxMode"><button data-m="move" class="on" title="Arrows and the white dot move the cube (1)">↔ Move (1)</button><button data-m="size" title="Yellow dots stretch the cube (2)">⤢ Resize (2)</button></span>
+      <small id="boxHint" class="wide"></small>
+      <div class="dims"><span class="dl">Position</span><label>X <input type="number" id="boxX" step="0.05" value="0.00"></label><label>Y <input type="number" id="boxY" step="0.05" value="0.00"></label><label>Z <input type="number" id="boxZ" step="0.05" value="0.00"></label></div>
+      <div class="dims"><span class="dl">Size</span><label>W <input type="number" id="boxW" min="0.05" max="60" step="0.05" value="1.00"></label><label>H <input type="number" id="boxH" min="0.05" max="60" step="0.05" value="1.00"></label><label>D <input type="number" id="boxD" min="0.05" max="60" step="0.05" value="1.00"></label></div>
+      <label class="eSl"><span class="dl">Turn</span><input type="range" id="boxYaw" min="-180" max="180" step="1" value="0"><span id="boxYawV">0°</span></label>
+      <button id="boxFace" title="Turn the cube so it faces the camera">Face view</button><button id="boxNew" title="Put a fresh cube in front of the camera">New box</button>
+    </div></div>
+    <div class="eSec"><span class="eLab">View</span><div class="eCtl">
+      <span class="seg"><button id="viewRings" title="Each splat as an outline (O)">Rings (O)</button><button id="viewDots" title="Each splat as a dot at its centre (I)">Dots (I)</button></span>
+      <label class="eSl">Size <input type="range" id="ringSz" min="0.5" max="4" step="0.1" value="1"><span id="ringSzV">1.0×</span></label>
+    </div></div>
+    <div class="eSec"><span class="eLab">Delete</span><div class="eCtl">
+      <button id="eraseDelete" class="danger" title="Delete or Backspace" disabled>Delete selected</button><button id="eraseNone" title="Esc">Select none</button>
+    </div></div>
+    <div class="eSec"><span class="eLab">History</span><div class="eCtl">
+      <button id="eraseUndo" title="Ctrl+Z">Undo</button><button id="eraseRedo" title="Ctrl+Y or Ctrl+Shift+Z">Redo</button><button id="eraseClear" title="Put every deleted spot back">Restore all</button>
+    </div></div>
+    <div class="eSec"><span class="eLab">File</span><div class="eCtl"><button id="eraseSave">Save now</button><button id="eraseDone">Done (K)</button></div></div>
     <div class="eRow" id="eraseMsg"></div>
   </div>
   <div id="pip" hidden><div class="pipLabel"><span class="pipTitle"></span><button id="pipHide" title="Hide preview" aria-label="Hide preview">–</button></div><div class="pipGrip" title="Drag to resize"></div></div>

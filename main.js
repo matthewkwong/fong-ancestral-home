@@ -209,6 +209,7 @@ try {
   throw err;
 }
 
+window.__mesh = mesh; // author tools
 /* Scene scale: robust (percentile) bounds so stray floaters don't skew it. */
 let diag = 10;
 let center = new THREE.Vector3();
@@ -1978,8 +1979,8 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     return clipboardOp(k, e.shiftKey);
   }
-  if (AUTHOR && !preview && eraseOn && ((e.ctrlKey || e.metaKey) && (k === "z" || k === "y") || k === "backspace")) {
-    // eraser is open: undo / redo applies to the erased spots
+  if (AUTHOR && !preview && eraseOn && (e.ctrlKey || e.metaKey) && (k === "z" || k === "y")) {
+    // eraser is open: undo / redo applies to the selection and deleted spots
     e.preventDefault();
     return eraseStep(k === "y" || (k === "z" && e.shiftKey) ? 1 : -1);
   }
@@ -1995,6 +1996,7 @@ window.addEventListener("keydown", (e) => {
     try { localStorage.setItem("china26-help-hidden", helpHidden ? "1" : "0"); } catch {}
     return updateHud();
   }
+  if (AUTHOR && !preview && eraseOn && window.eraseKey && window.eraseKey(e, k)) { e.preventDefault(); return; }
   if (AUTHOR && !preview && k === "k" && !e.ctrlKey && !e.metaKey && !e.altKey) return setErase(!eraseOn);
   if (k === "t" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
     // T flips between the guided tour and free roam (needs a path to tour along)
@@ -2221,7 +2223,7 @@ $("vtl").querySelector(".vin").addEventListener("pointerleave", () => (overBar =
 }
 {
   // first movement in a mode folds the control hint into the "?" button
-  const hintOn = () => !AUTHOR || preview;
+  const hintOn = () => !AUTHOR || preview || eraseOn;
   document.body.classList.add("moved-tour"); // tour mode starts with just the "?"; the hint text stays tucked behind it
   const moved = () => { if (hintOn()) document.body.classList.add("moved-" + mode); };
   const inUi = (t) => t && t.closest && t.closest("#vtl, #ui, #hint, #hintQ, #author, #colPanel, #pad, #vert");
@@ -2491,8 +2493,9 @@ function frame(now) {
 
   if (AUTHOR) {
     // hide the route decorations while previewing so they do not clutter the shot
-    markers.visible = mode !== "tour" && !preview;
-    if (pathLine) pathLine.visible = mode !== "tour" && !preview;
+    boxTick();
+    markers.visible = mode !== "tour" && !preview && !eraseOn;
+    if (pathLine) pathLine.visible = mode !== "tour" && !preview && !eraseOn;
     // keep number labels a steady size on screen, near or far
     for (const m of markers.children) {
       if (!m.isSprite) continue;
@@ -2521,28 +2524,65 @@ function frame(now) {
 /* Author aids: live coordinates, and a window showing the selected point as the tour will actually show it. */
 const pipCam = new THREE.PerspectiveCamera(camera.fov, 16 / 9, 0.01, 1000);
 const _pipP = new THREE.Vector3(), _pipQ = new THREE.Quaternion(), _pipE = new THREE.Euler(0, 0, 0, "YXZ");
-/* ---- Erase tool: click a stray splat, mark a ball around it, saved to erase.json for cleanup ---- */
-// Every mark is saved to erase.json automatically, and serve.mjs removes those splats from the splat file in your folder (the original is kept as <name>.original.spz).
-const eraseList = []; // { p:[x,y,z] (world), r }
+/* ---- Select and delete splats (works like SuperSplat): select with Click or Brush, selected splats turn yellow, press Delete to remove them ---- */
+// Deleted spots are saved to erase.json, and serve.mjs removes those splats from the splat file in your folder (the original is kept as <name>.original.spz).
+const eraseList = []; // deleted spots { p:[x,y,z] (world), r }
+const selList = [];   // the current selection, not deleted yet { p, r }
 if (AUTHOR) {
   const ej = await fetchJSON("./erase.json", null);
-  if (ej && Array.isArray(ej.spheres)) for (const e of ej.spheres) eraseList.push({ p: e.p.slice(), r: e.r });
+  if (ej && Array.isArray(ej.spheres)) for (const e of ej.spheres) eraseList.push(e.t === "box" ? { t: "box", c: e.c.slice(), s: e.s.slice(), yaw: e.yaw || 0 } : { p: e.p.slice(), r: e.r });
 }
 let eraseOn = false;
-let eraseDirty = false;
-let eraseEdit = null; // one SplatEdit on the splat mesh; each mark is a transparent ball inside it (live preview of the removal)
+let eraseEdit = null; // SplatEdit holding the deleted spots (transparent balls = live preview of the removal)
+let selEdit = null;   // SplatEdit holding the selection (balls that paint the splats inside yellow)
+const SEL_COLOR = new THREE.Color(1, 0.78, 0.1);
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+function boxSdf(e, color, opacity) { // a cube (half sizes = the SDF scale), turned about the world up axis
+  const sdf = new SplatEditSdf({ type: SplatEditSdfType.BOX, color, opacity, radius: 0 });
+  sdf.scale.set(e.s[0] / 2, e.s[1] / 2, e.s[2] / 2);
+  sdf.position.copy(mesh.worldToLocal(new THREE.Vector3().fromArray(e.c)));
+  sdf.quaternion.copy(mesh.quaternion).invert().multiply(new THREE.Quaternion().setFromAxisAngle(WORLD_UP, (e.yaw * Math.PI) / 180));
+  return sdf;
+}
+function ballSdf(e, color, opacity) {
+  if (e.t === "box") return boxSdf(e, color, opacity);
+  const sdf = new SplatEditSdf({ type: SplatEditSdfType.SPHERE, color, opacity, radius: e.r });
+  sdf.position.copy(mesh.worldToLocal(new THREE.Vector3().fromArray(e.p)));
+  return sdf;
+}
+function eraseEnsureEdit() {
+  if (eraseEdit) return;
+  eraseEdit = new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.MULTIPLY, softEdge: 0, sdfSmooth: 0 });
+  mesh.add(eraseEdit);
+  selEdit = new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.SET_RGB, softEdge: 0, sdfSmooth: 0 }); // after the deleted spots, so deleted splats stay hidden
+  mesh.add(selEdit);
+}
+const boxState = { on: false, c: [0, 0, 0], s: [1, 1, 1], yaw: 0 }; // the cube being placed (world coordinates, size in metres, turned about the up axis)
+let tool = "brush", boxNode = null, boxMode = "move"; // boxMode: what the handles do, "move" or "size"
+function updateCount() {
+  const n = selList.length;
+  $("eraseCount").textContent = (n ? n + " spot" + (n === 1 ? "" : "s") : "") + (n && boxState.on ? " + " : "") + (boxState.on ? "box" : "") + (n || boxState.on ? " selected" : "0 selected") + " · " + eraseList.length + " deleted";
+  $("eraseDelete").disabled = !n && !boxState.on;
+}
+function drawBox() { // the cube's yellow preview: only this one node is replaced, so dragging it stays quick
+  eraseEnsureEdit();
+  if (boxNode) { selEdit.remove(boxNode); boxNode = null; }
+  if (boxState.on) { boxNode = boxSdf(boxState, SEL_COLOR, 1); selEdit.add(boxNode); }
+  updateCount();
+}
+function drawSel() {
+  eraseEnsureEdit();
+  for (const c of [...selEdit.children]) selEdit.remove(c);
+  boxNode = null;
+  for (const e of selList) selEdit.add(ballSdf(e, SEL_COLOR, 1));
+  if (boxState.on) { boxNode = boxSdf(boxState, SEL_COLOR, 1); selEdit.add(boxNode); }
+  updateCount();
+}
 function drawErase(initial = false) {
-  if (!eraseEdit) {
-    eraseEdit = new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.MULTIPLY, softEdge: 0, sdfSmooth: 0 });
-    mesh.add(eraseEdit);
-  }
+  eraseEnsureEdit();
   for (const c of [...eraseEdit.children]) eraseEdit.remove(c);
-  for (const e of eraseList) {
-    const sdf = new SplatEditSdf({ type: SplatEditSdfType.SPHERE, color: new THREE.Color(1, 1, 1), opacity: 0, radius: e.r });
-    sdf.position.copy(mesh.worldToLocal(new THREE.Vector3().fromArray(e.p)));
-    eraseEdit.add(sdf);
-  }
-  $("eraseCount").textContent = eraseList.length + " erased";
+  for (const e of eraseList) eraseEdit.add(ballSdf(e, new THREE.Color(1, 1, 1), 0));
+  updateCount();
   if (AUTHOR && !initial) scheduleEraseSave();
 }
 let eraseTimer = 0;
@@ -2552,21 +2592,46 @@ function scheduleEraseSave() {
   eraseTimer = setTimeout(saveErase, 900);
 }
 const eraseRay = new THREE.Raycaster();
-// undo / redo for the eraser: snapshots of the list (while erase mode is on, Ctrl+Z / Ctrl+Y / Backspace act here, not on the path)
-const eraseUndoStack = [], eraseRedoStack = [];
+// undo / redo: snapshots of the selection and the deleted list (Ctrl+Z / Ctrl+Y while the eraser is open)
+const eUndo = [], eRedo = [];
+const eraseSnap = () => ({ sel: selList.map((x) => ({ ...x })), del: eraseList.map((x) => ({ ...x })), box: boxState.on ? { c: boxState.c.slice(), s: boxState.s.slice(), yaw: boxState.yaw } : null });
+function pushUndo() { eUndo.push(eraseSnap()); if (eUndo.length > 100) eUndo.shift(); eRedo.length = 0; }
+function restoreSnap(s) {
+  const delChanged = JSON.stringify(s.del) !== JSON.stringify(eraseList);
+  selList.length = 0; selList.push(...s.sel);
+  eraseList.length = 0; eraseList.push(...s.del);
+  boxState.on = !!s.box;
+  if (s.box) Object.assign(boxState, { c: s.box.c.slice(), s: s.box.s.slice(), yaw: s.box.yaw });
+  boxApply(); boxInputs();
+  drawSel();
+  if (delChanged) drawErase();
+}
 function eraseStep(dir) {
-  if (dir < 0) {
-    if (!eraseUndoStack.length && !eraseList.length) return hudFlash("Nothing to undo");
-    eraseRedoStack.push(eraseList.map((x) => ({ ...x })));
-    const prev = eraseUndoStack.length ? eraseUndoStack.pop() : eraseList.slice(0, -1).map((x) => ({ ...x }));
-    eraseList.length = 0; eraseList.push(...prev);
-  } else {
-    if (!eraseRedoStack.length) return hudFlash("Nothing to redo");
-    eraseUndoStack.push(eraseList.map((x) => ({ ...x })));
-    const next = eraseRedoStack.pop();
-    eraseList.length = 0; eraseList.push(...next);
-  }
+  const from = dir < 0 ? eUndo : eRedo, to = dir < 0 ? eRedo : eUndo;
+  if (!from.length) return hudFlash(dir < 0 ? "Nothing to undo" : "Nothing to redo");
+  to.push(eraseSnap());
+  restoreSnap(from.pop());
+}
+function deleteSelection() {
+  if (!selList.length && !boxState.on) return hudFlash("Nothing selected. Paint some splats or place the box first");
+  pushUndo();
+  const n = selList.length, hadBox = boxState.on;
+  eraseList.push(...selList);
+  if (hadBox) eraseList.push({ t: "box", c: boxState.c.slice(), s: boxState.s.slice(), yaw: boxState.yaw });
+  selList.length = 0;
+  boxState.on = false;
+  boxApply();
+  drawSel();
   drawErase();
+  $("eraseMsg").textContent = "Deleted " + (n ? n + " selected spot" + (n === 1 ? "" : "s") : "") + (n && hadBox ? " and " : "") + (hadBox ? "the box contents" : "") + ". Saving...";
+}
+function selectNone() {
+  if (!selList.length && !boxState.on) return;
+  pushUndo();
+  selList.length = 0;
+  boxState.on = false;
+  boxApply();
+  drawSel();
 }
 async function saveErase() {
   const body = JSON.stringify({ note: "world coordinates; splat file x,y,z = world x,-z,y (for orientation 3)", orientation: pathData.orientation, spheres: eraseList });
@@ -2589,6 +2654,143 @@ async function saveErase() {
   }
 }
 if (eraseList.length) drawErase(true);
+/* ---- Rings and Dots: find single splats ---- */
+// Rings draws each splat as an outline in its own colour, Dots as a small solid dot at its centre; both can be on together. Both show even nearly
+// invisible splats, which is how stray ones hide. Done by adding a few lines to Spark's fragment shader only while a view is on.
+const RING_GLSL = `    if (ringMode > 0.5) {
+        float rr = sqrt(z2) / adjustedStdDev;
+        float px = max(length(fwidth(vSplatUv)), 1e-6);
+        bool keep = false;
+        if (ringMode < 1.5 || ringMode > 2.5) {
+            float w = max(fwidth(rr) * 1.6 * ringSize, 0.07 * ringSize);
+            keep = rr >= 1.0 - w;
+        }
+        if (ringMode > 1.5 && sqrt(z2) <= 2.2 * px * ringSize) keep = true;
+        if (!keep) discard;
+        if (vRgba.a < minAlpha) discard;
+        rgba.a = clamp(vRgba.a, 0.5, 1.0);
+    }
+    `;
+let eraseRings = false, eraseDots = false, brushOn = true, selRemoveMode = false, ringFS = null, ringSize = 1;
+const baseFS = spark.material.fragmentShader, baseMinPx = spark.minPixelRadius;
+function applyView() {
+  const v = (eraseRings ? 1 : 0) + (eraseDots ? 2 : 0);
+  if (v && ringFS === null) {
+    const fs = baseFS.replace("uniform float falloff;", "uniform float falloff;\nuniform float ringMode;\nuniform float ringSize;");
+    const hook = "if (rgba.a < minAlpha) {";
+    ringFS = fs !== baseFS && fs.includes(hook) ? fs.replace(hook, RING_GLSL + hook) : false;
+  }
+  if (v && !ringFS) { hudFlash("Ring view isn't available with this version of the renderer"); eraseRings = eraseDots = false; return applyView(); }
+  const mat = spark.material;
+  (mat.uniforms.ringMode ??= { value: 0 }).value = v;
+  (mat.uniforms.ringSize ??= { value: 1 }).value = ringSize;
+  const want = v ? ringFS : baseFS;
+  if (mat.fragmentShader !== want) { mat.fragmentShader = want; mat.needsUpdate = true; }
+  spark.minPixelRadius = eraseDots ? 2.5 : baseMinPx; // dots need a few pixels to draw in
+  $("viewRings").classList.toggle("on", eraseRings);
+  $("viewDots").classList.toggle("on", eraseDots);
+}
+function setBrush() {} // the brush is the only tool now: left mouse paints, right mouse looks around
+/* ---- Box: a cube you place in the scene; everything inside it is selected (yellow) until you press Delete ---- */
+let boxObj = null;
+const BOX_AXES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]; // the six face handles; handle 6 (centre) moves the whole cube
+const _bv = new THREE.Vector3();
+function boxEnsureObj() {
+  if (boxObj) return;
+  boxObj = new THREE.Group();
+  const g = new THREE.BoxGeometry(1, 1, 1);
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: 0xffc35c, depthTest: false, transparent: true }));
+  const fill = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xffc35c, transparent: true, opacity: 0.07, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+  fill.renderOrder = 997; edges.renderOrder = 998;
+  boxObj.add(fill, edges);
+  boxObj.userData = { fill, edges, handles: [] };
+  const hg = new THREE.SphereGeometry(1, 14, 10);
+  for (let i = 0; i < 7; i++) {
+    const m = new THREE.Mesh(hg, new THREE.MeshBasicMaterial({ color: i === 6 ? 0xffffff : 0xffc35c, depthTest: false }));
+    m.renderOrder = 1000; m.userData.h = i;
+    boxObj.add(m); boxObj.userData.handles.push(m);
+  }
+  // move arrows (red X, green up, blue Z) along the cube's own axes, coming out of its + faces
+  const AC = [0xff4d4d, 0x4dd96b, 0x4d8dff];
+  boxObj.userData.arrows = [];
+  boxObj.userData.arrowMeshes = [];
+  for (let ax = 0; ax < 3; ax++) {
+    const grp = new THREE.Group(), mat = new THREE.MeshBasicMaterial({ color: AC[ax], depthTest: false });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1, 8), mat), tip = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.32, 14), mat);
+    shaft.position.y = 0.5; tip.position.y = 1.16;
+    for (const m of [shaft, tip]) { m.renderOrder = 1000; m.userData.h = 7 + ax; grp.add(m); boxObj.userData.arrowMeshes.push(m); }
+    grp.rotation.set(ax === 2 ? Math.PI / 2 : 0, 0, ax === 0 ? -Math.PI / 2 : 0); // +Y of the arrow points along the cube's axis
+    boxObj.add(grp); boxObj.userData.arrows.push(grp);
+  }
+  overlay.add(boxObj);
+}
+function boxApply() { // push boxState into the drawn cube
+  boxEnsureObj();
+  boxObj.visible = boxState.on && eraseOn;
+  boxObj.position.fromArray(boxState.c);
+  boxObj.rotation.set(0, (boxState.yaw * Math.PI) / 180, 0);
+  const s = boxState.s;
+  boxObj.userData.fill.scale.set(s[0], s[1], s[2]);
+  boxObj.userData.edges.scale.set(s[0], s[1], s[2]);
+  const hs = boxObj.userData.handles;
+  for (let i = 0; i < 6; i++) hs[i].position.set((BOX_AXES[i][0] * s[0]) / 2, (BOX_AXES[i][1] * s[1]) / 2, (BOX_AXES[i][2] * s[2]) / 2);
+  hs[6].position.set(0, 0, 0);
+  boxObj.userData.arrows.forEach((g, ax) => g.position.set(ax === 0 ? s[0] / 2 : 0, ax === 1 ? s[1] / 2 : 0, ax === 2 ? s[2] / 2 : 0));
+}
+function boxTick() { // handles keep the same size on screen, near or far
+  if (!boxObj || !boxObj.visible) return;
+  const on = tool === "box";
+  for (const h of boxObj.userData.handles) {
+    h.visible = on && (h.userData.h === 6 ? boxMode === "move" : boxMode === "size"); // size: yellow dots on the faces; move: white middle dot and the arrows
+    h.scale.setScalar(Math.max(0.01, camera.position.distanceTo(h.getWorldPosition(_bv)) * (h.userData.h === 6 ? 0.018 : 0.013)));
+  }
+  for (const g of boxObj.userData.arrows) {
+    g.visible = on && boxMode === "move";
+    g.scale.setScalar(Math.max(0.02, camera.position.distanceTo(g.getWorldPosition(_bv)) * 0.1));
+  }
+}
+function boxInputs() { // sync the size boxes in the panel
+  if (!$("boxW")) return;
+  $("boxW").value = boxState.s[0].toFixed(2); $("boxH").value = boxState.s[1].toFixed(2); $("boxD").value = boxState.s[2].toFixed(2);
+  $("boxX").value = boxState.c[0].toFixed(2); $("boxY").value = boxState.c[1].toFixed(2); $("boxZ").value = boxState.c[2].toFixed(2);
+  $("boxYaw").value = Math.round(boxState.yaw); $("boxYawV").textContent = Math.round(boxState.yaw) + "°";
+}
+function viewYaw() { // the turn that makes the cube face the camera
+  const d = camera.getWorldDirection(new THREE.Vector3());
+  return Math.round((Math.atan2(-d.x, -d.z) * 180) / Math.PI);
+}
+function boxCreate() { // a 1 m cube a few metres in front of the camera, facing it
+  eraseRay.setFromCamera(new THREE.Vector2(0, 0), camera);
+  const hit = eraseRay.intersectObject(mesh, false)[0];
+  const p = eraseRay.ray.at(hit ? clamp(hit.distance, 1, 6) : 3, new THREE.Vector3());
+  boxState.on = true;
+  boxState.c = p.toArray().map((v) => +v.toFixed(3));
+  boxState.s = [1, 1, 1];
+  boxState.yaw = viewYaw(); // squared up to where you are looking, so it looks straight on
+  boxApply(); boxInputs(); drawBox();
+}
+const HELP = {
+  brush: "Paint over splats with the left mouse button to select them (yellow). Right-drag to look around, W A S D to move. Nothing is removed until you press Delete.",
+  box: "Everything inside the cube turns yellow. Press Delete to remove it. Click the scene to put the cube there.",
+};
+function setBoxMode(m) {
+  boxMode = m;
+  for (const b of document.querySelectorAll("#boxMode button")) b.classList.toggle("on", b.dataset.m === m);
+  $("boxHint").textContent = m === "move" ? "Drag an arrow to move the cube along that direction (red = X, green = up, blue = Z), or the white dot to move it any way. Shift with the white dot = up and down only." : "Drag a yellow dot to stretch that face of the cube. The opposite face stays put.";
+  boxApply();
+}
+function setTool(t) {
+  tool = t;
+  document.body.classList.toggle("boxtool", t === "box");
+  for (const b of document.querySelectorAll("#eraseTool button")) b.classList.toggle("on", b.dataset.t === t);
+  $("secBrush").hidden = t !== "brush";
+  $("secBox").hidden = t !== "box";
+  $("eraseHelp").textContent = HELP[t];
+  if (t === "box") setBoxMode(boxMode);
+  if (t === "box" && !boxState.on) boxCreate();
+  else { boxApply(); boxInputs(); }
+  if (t !== "brush") $("brushCur").classList.remove("show");
+}
 let editBeforeErase = false;
 function setErase(on) {
   const wasOn = eraseOn;
@@ -2598,38 +2800,255 @@ function setErase(on) {
   $("erasePanel").hidden = !on;
   if (on && editing) { editBeforeErase = true; setEditing(false); }
   if (!on && wasOn && editBeforeErase) { editBeforeErase = false; if (!preview) setEditing(true); } // back to editing, so Erase and Auto-pace stay put
-  if (on) $("eraseMsg").textContent = "";
+  if (on) { $("eraseMsg").textContent = ""; $("eraseHelp").textContent = HELP[tool]; }
+  boxApply();
+  if (!on) {
+    if (selList.length) { selList.length = 0; drawSel(); hudFlash("Selection cleared (nothing was deleted)"); }
+    eraseRings = eraseDots = false; applyView();
+    boxState.on = false; drawBox(); setTool("brush");
+    $("brushCur").classList.remove("show");
+  }
 }
 if (AUTHOR) {
   $("eraseBtn").hidden = false;
   $("eraseBtn").addEventListener("click", () => setErase(!eraseOn));
   $("eraseDone").addEventListener("click", () => setErase(false));
   $("eraseSave").addEventListener("click", () => saveErase());
-  $("eraseR").addEventListener("input", (e) => {
-    const r = Number(e.target.value);
-    $("eraseRv").textContent = r.toFixed(2) + " m";
-    if (eraseList.length) { eraseList[eraseList.length - 1].r = r; drawErase(); }
-  });
+  $("eraseDelete").addEventListener("click", deleteSelection);
+  $("eraseNone").addEventListener("click", selectNone);
   $("eraseUndo").addEventListener("click", () => eraseStep(-1));
   $("eraseRedo").addEventListener("click", () => eraseStep(1));
-  $("eraseClear").addEventListener("click", () => { eraseUndoStack.push(eraseList.map((x) => ({ ...x }))); eraseList.length = 0; eraseRedoStack.length = 0; drawErase(); });
-  let down = null;
-  canvas.addEventListener("pointerdown", (e) => { down = e.button === 0 ? [e.clientX, e.clientY] : null; });
-  window.addEventListener("pointerup", (e) => {
-    if (!eraseOn || preview || !down || e.target !== canvas) return;
-    if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
-    down = null;
-    $("eraseMsg").textContent = "Picking...";
-    setTimeout(() => {
-      eraseRay.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera);
-      const hit = eraseRay.intersectObject(mesh, false)[0];
-      if (!hit) { $("eraseMsg").textContent = "Nothing under the cursor. Try clicking right on the splat."; return; }
-      eraseUndoStack.push(eraseList.map((x) => ({ ...x })));
-      eraseRedoStack.length = 0;
-      eraseList.push({ p: hit.point.toArray().map((v) => +v.toFixed(3)), r: Number($("eraseR").value) });
-      drawErase();
-    }, 20);
+  $("eraseClear").addEventListener("click", () => { if (!eraseList.length) return; pushUndo(); eraseList.length = 0; drawErase(); $("eraseMsg").textContent = "Deleted spots restored. Saving..."; });
+  $("viewRings").addEventListener("click", () => { eraseRings = !eraseRings; applyView(); });
+  $("viewDots").addEventListener("click", () => { eraseDots = !eraseDots; applyView(); });
+  $("ringSz").addEventListener("input", (e) => { ringSize = Number(e.target.value); $("ringSzV").textContent = ringSize.toFixed(1) + "×"; applyView(); });
+  for (const b of document.querySelectorAll("#eraseMode button")) b.addEventListener("click", () => setSelMode(b.dataset.m === "rem"));
+  for (const b of document.querySelectorAll("#eraseTool button")) b.addEventListener("click", () => setTool(b.dataset.t));
+  const boxEdited = () => { boxApply(); drawBox(); };
+  for (const [id, i] of [["boxW", 0], ["boxH", 1], ["boxD", 2]]) $(id).addEventListener("input", (e) => { const v = Number(e.target.value); if (v >= 0.05 && v <= 60) { pushUndoSoon(); boxState.s[i] = v; boxEdited(); } });
+  $("boxYaw").addEventListener("input", (e) => { pushUndoSoon(); boxState.yaw = Number(e.target.value); $("boxYawV").textContent = boxState.yaw + "°"; boxEdited(); });
+  $("boxNew").addEventListener("click", () => { pushUndo(); boxCreate(); });
+  $("boxFace").addEventListener("click", () => { pushUndo(); boxState.yaw = viewYaw(); boxApply(); boxInputs(); drawBox(); });
+  // hold down on a letter (or on the box itself) and drag sideways to change the number, like in Figma. Shift = fine, Alt = coarse. A plain click still types.
+  for (const id of ["boxX", "boxY", "boxZ", "boxW", "boxH", "boxD"]) {
+    const inp = $(id), lab = inp.closest("label");
+    lab.classList.add("scrub");
+    let st = null;
+    lab.addEventListener("pointerdown", (e) => { if (e.button === 0) st = { x: e.clientX, v: Number(inp.value), moved: false, id: e.pointerId }; });
+    lab.addEventListener("pointermove", (e) => {
+      if (!st) return;
+      const dx = e.clientX - st.x;
+      if (!st.moved) {
+        if (Math.abs(dx) < 4) return;
+        st.moved = true;
+        try { lab.setPointerCapture(st.id); } catch {}
+        inp.blur();
+        document.body.classList.add("scrubbing");
+        pushUndo(); undoSoonAt = performance.now();
+      }
+      let v = st.v + dx * 0.01 * (e.shiftKey ? 0.1 : 1) * (e.altKey ? 10 : 1);
+      if (/^box[WHD]$/.test(id)) v = Math.min(60, Math.max(0.05, v));
+      inp.value = v.toFixed(2);
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const end = () => { st = null; document.body.classList.remove("scrubbing"); };
+    lab.addEventListener("pointerup", end);
+    lab.addEventListener("pointercancel", end);
+  }
+  for (const b of document.querySelectorAll("#boxMode button")) b.addEventListener("click", () => setBoxMode(b.dataset.m));
+  for (const [id, i] of [["boxX", 0], ["boxY", 1], ["boxZ", 2]]) $(id).addEventListener("input", (e) => { const v = Number(e.target.value); if (e.target.value !== "" && Number.isFinite(v)) { pushUndoSoon(); boxState.c[i] = v; boxEdited(); } });
+  let undoSoonAt = 0; // typing in a size box makes many events: one undo step per burst
+  function pushUndoSoon() { const now = performance.now(); if (now - undoSoonAt > 1200) pushUndo(); undoSoonAt = now; }
+  const sizeEl = $("eraseR");
+  // brush size is in screen pixels, so the circle never changes size on screen; the splat-space size is worked out from how far the surface is
+  const setSize = (r) => { r = Math.round(Math.min(Number(sizeEl.max), Math.max(Number(sizeEl.min), r))); sizeEl.value = r; $("eraseRv").textContent = r + " px"; placeBrushCur(); };
+  const worldR = (px, d) => Math.min(2, Math.max(0.01, (px * 2 * Math.max(0.05, d) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / innerHeight));
+  sizeEl.addEventListener("input", () => setSize(Number(sizeEl.value)));
+
+  // the circle follows the pointer and shows how big the selection will be on the surface
+  const cur = $("brushCur");
+  let curX = -100, curY = -100, lastD = 3, stroke = null, hoverAt = 0, mod = false;
+  function placeBrushCur() {
+    const px = Number(sizeEl.value);
+    cur.style.width = cur.style.height = px * 2 + "px";
+    cur.style.left = curX + "px";
+    cur.style.top = curY + "px";
+  }
+  let lastE = null;
+  const isRemove = (e) => selRemoveMode !== !!(e.ctrlKey || e.metaKey); // Select / Deselect buttons; Ctrl flips it while held
+  function showMod(e) { lastE = e; const m = isRemove(e); if (m !== mod) { mod = m; cur.classList.toggle("rem", m); } }
+  window.setSelMode = (rem) => {
+    selRemoveMode = rem;
+    for (const b of document.querySelectorAll("#eraseMode button")) b.classList.toggle("on", (b.dataset.m === "rem") === rem);
+    if (lastE) showMod(lastE); else { mod = rem; cur.classList.toggle("rem", rem); }
+  };
+  function rayAt(x, y) {
+    eraseRay.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), camera);
+    return eraseRay;
+  }
+  let redrawQueued = false;
+  function queueRedraw() { if (redrawQueued) return; redrawQueued = true; requestAnimationFrame(() => { redrawQueued = false; drawSel(); }); }
+  function selectAt(p, r, remove) {
+    if (remove) {
+      let n = 0;
+      for (let i = selList.length - 1; i >= 0; i--) { const b = selList[i]; if (Math.hypot(b.p[0] - p[0], b.p[1] - p[1], b.p[2] - p[2]) < r + b.r * 0.5) { selList.splice(i, 1); n++; } }
+      if (n) queueRedraw();
+      return n;
+    }
+    eraseEnsureEdit();
+    const ball = { p, r };
+    selList.push(ball);
+    selEdit.add(ballSdf(ball, SEL_COLOR, 1));
+    updateCount();
+    return 1;
+  }
+  function brushStamp(p, r) {
+    const last = stroke.last;
+    if (last && Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) < r * 0.8) return;
+    stroke.last = p;
+    stroke.n += selectAt(p, r, stroke.remove);
+  }
+  function brushTo(x, y) {
+    const px = Number(sizeEl.value);
+    const gap = Math.max(4, px * 0.6);
+    const dx = x - stroke.x, dy = y - stroke.y, dist = Math.hypot(dx, dy);
+    if (dist < gap && stroke.started) return;
+    // in-between points reuse the last depth (a ray test per point would be too slow); the last point is tested for real
+    const steps = Math.min(12, Math.floor(dist / gap));
+    for (let i = 1; i <= steps && stroke.started; i++) {
+      const ray = rayAt(stroke.x + (dx * i) / (steps + 1), stroke.y + (dy * i) / (steps + 1)).ray;
+      brushStamp(ray.at(lastD, new THREE.Vector3()).toArray().map((v) => +v.toFixed(3)), worldR(px, lastD));
+    }
+    const hit = rayAt(x, y).intersectObject(mesh, false)[0];
+    stroke.x = x; stroke.y = y;
+    if (!hit) return;
+    stroke.started = true;
+    lastD = hit.distance;
+    brushStamp(hit.point.toArray().map((v) => +v.toFixed(3)), worldR(px, lastD));
+  }
+  window.addEventListener("pointerdown", (e) => {
+    if (!eraseOn || preview || tool !== "brush" || e.target !== canvas || e.button !== 0) return;
+    e.stopImmediatePropagation(); // the camera must not turn while you paint
+    e.preventDefault();
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+    pushUndo();
+    stroke = { x: e.clientX, y: e.clientY, last: null, n: 0, started: false, remove: isRemove(e) };
+    $("eraseMsg").textContent = "";
+    brushTo(e.clientX, e.clientY);
+  }, true);
+  window.addEventListener("pointermove", (e) => {
+    if (!eraseOn || preview) return;
+    if (tool !== "brush") { cur.classList.remove("show"); return; }
+    showMod(e);
+    const over = e.target === canvas || !!stroke;
+    cur.classList.toggle("show", over);
+    curX = e.clientX; curY = e.clientY;
+    placeBrushCur();
+    if (stroke) {
+      for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) brushTo(ev.clientX, ev.clientY);
+    }
   });
+  window.addEventListener("keydown", (e) => { if (eraseOn) showMod(e); });
+  window.addEventListener("keyup", (e) => { if (eraseOn) showMod(e); });
+  const endStroke = () => {
+    if (!stroke) return;
+    const n = stroke.n, rem = stroke.remove;
+    stroke = null;
+    if (!n) { eUndo.pop(); return; }
+    $("eraseMsg").textContent = (rem ? "Removed from the selection. " : "") + selList.length + " spot" + (selList.length === 1 ? "" : "s") + " selected. Press Delete to remove the selected splats.";
+  };
+  window.addEventListener("pointerup", endStroke);
+  window.addEventListener("pointercancel", endStroke);
+  // box: drag the handles (white = move, yellow = resize that face), or click the scene to put the cube there
+  let boxDrag = null, bdown = null;
+  const _p = new THREE.Vector3(), _w = new THREE.Vector3();
+  // where along the line through c0 in direction u the pointer ray comes closest (null if the line points at the camera)
+  function axisT(ray, c0, u) {
+    _w.fromArray(c0).sub(ray.origin);
+    const b = u.dot(ray.direction), dd = u.dot(_w), ee = ray.direction.dot(_w), den = 1 - b * b;
+    return Math.abs(den) < 1e-4 ? null : (b * ee - dd) / den;
+  }
+  function pickHandle(x, y) {
+    if (!boxObj || !boxObj.visible || tool !== "box") return -1;
+    const list = [...boxObj.userData.handles, ...boxObj.userData.arrowMeshes].filter((m) => m.visible && (m.parent === boxObj || m.parent.visible));
+    const hit = rayAt(x, y).intersectObjects(list, false)[0];
+    return hit ? hit.object.userData.h : -1;
+  }
+  window.addEventListener("pointerdown", (e) => {
+    if (!eraseOn || preview || tool !== "box" || e.target !== canvas || e.button !== 0) return;
+    bdown = [e.clientX, e.clientY];
+    const h = pickHandle(e.clientX, e.clientY);
+    if (h < 0) return;
+    e.stopImmediatePropagation(); e.preventDefault(); // the camera must not turn while you drag
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+    pushUndo();
+    bdown = null;
+    boxDrag = { h, c0: boxState.c.slice(), s0: boxState.s.slice() };
+    if (h === 6) {
+      const n = camera.getWorldDirection(new THREE.Vector3());
+      boxDrag.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, new THREE.Vector3().fromArray(boxState.c));
+      const p0 = rayAt(e.clientX, e.clientY).ray.intersectPlane(boxDrag.plane, new THREE.Vector3());
+      boxDrag.off = p0 ? p0.sub(new THREE.Vector3().fromArray(boxState.c)) : new THREE.Vector3();
+    } else {
+      const a = BOX_AXES[h >= 7 ? (h - 7) * 2 : h];
+      boxDrag.u = new THREE.Vector3(a[0], a[1], a[2]).applyAxisAngle(WORLD_UP, (boxState.yaw * Math.PI) / 180);
+      if (h >= 7) boxDrag.t0 = axisT(rayAt(e.clientX, e.clientY).ray, boxDrag.c0, boxDrag.u) ?? 0; // an arrow slides the whole cube along its axis
+    }
+  }, true);
+  window.addEventListener("pointermove", (e) => {
+    if (!boxDrag) return;
+    const ray = rayAt(e.clientX, e.clientY).ray, d = boxDrag;
+    if (d.h === 6) {
+      const p = ray.intersectPlane(d.plane, _p);
+      if (!p) return;
+      p.sub(d.off);
+      boxState.c = e.shiftKey ? [d.c0[0], +p.y.toFixed(3), d.c0[2]] : [+p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)]; // Shift: up and down only
+    } else if (d.t0 !== undefined) {
+      // move mode: slide the whole cube along the face's line
+      const t = axisT(ray, d.c0, d.u);
+      if (t === null) return;
+      const k = t - d.t0;
+      boxState.c = [+(d.c0[0] + d.u.x * k).toFixed(3), +(d.c0[1] + d.u.y * k).toFixed(3), +(d.c0[2] + d.u.z * k).toFixed(3)];
+    } else {
+      // size mode: where along the face's axis the pointer is: closest point between the pointer ray and the axis line through the cube's centre
+      const ax = d.h >> 1, sg = d.h % 2 === 0 ? 1 : -1;
+      const tf = axisT(ray, d.c0, d.u);
+      if (tf === null) return;
+      const to = (-sg * d.s0[ax]) / 2;
+      const size = Math.min(60, Math.max(0.05, sg * (tf - to)));
+      const tc = (to + to + sg * size) / 2;
+      boxState.s = d.s0.slice(); boxState.s[ax] = +size.toFixed(3);
+      boxState.c = [+(d.c0[0] + d.u.x * tc).toFixed(3), +(d.c0[1] + d.u.y * tc).toFixed(3), +(d.c0[2] + d.u.z * tc).toFixed(3)];
+    }
+    boxApply(); boxInputs(); drawBox();
+  });
+  window.addEventListener("pointerup", (e) => {
+    if (boxDrag) { boxDrag = null; return; }
+    if (!eraseOn || preview || tool !== "box" || !bdown || e.target !== canvas) return;
+    const moved = Math.hypot(e.clientX - bdown[0], e.clientY - bdown[1]) > 5;
+    bdown = null;
+    if (moved) return;
+    const hit = rayAt(e.clientX, e.clientY).intersectObject(mesh, false)[0];
+    if (!hit) return;
+    pushUndo();
+    if (!boxState.on) boxCreate();
+    boxState.c = hit.point.toArray().map((v) => +v.toFixed(3));
+    boxApply(); drawBox();
+  });
+  // keys while the eraser is open (called from the main key handler)
+  window.eraseKey = (e, k) => {
+    if (k === "delete" || k === "backspace") { deleteSelection(); return true; }
+    if (k === "escape") { selectNone(); return true; }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return false;
+    if (k === "b") { setTool("brush"); return true; }
+    if (tool === "box" && (k === "1" || k === "2")) { setBoxMode(k === "1" ? "move" : "size"); return true; }
+    if (k === "n") { setTool("box"); return true; }
+    if (k === "x") { setSelMode(!selRemoveMode); return true; }
+    if (k === "o") { eraseRings = !eraseRings; applyView(); return true; }
+    if (k === "i") { eraseDots = !eraseDots; applyView(); return true; }
+    if (k === "[" || k === "]") { setSize(Number(sizeEl.value) * (k === "]" ? 1.2 : 1 / 1.2) + (k === "]" ? 1 : -1)); return true; }
+    return false;
+  };
 }
 let helpHidden = false;
 try { helpHidden = localStorage.getItem("china26-help-hidden") === "1"; } catch {}
