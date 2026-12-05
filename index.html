@@ -4,11 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Fly-through</title>
+<link rel="preload" href="fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-  :root { color-scheme: dark; --fg:#f3efe8; --dim:#b9b3a8; --accent:#ffc35c; --ch:#adadad; --ch-now:#ffc35c; --first:#5ee08a; --last:#ff4a4a; --on-accent:#111111; }
+  /* Geist (variable, self-hosted: no external request) */
+  @font-face { font-family:"Geist"; font-style:normal; font-weight:100 900; font-display:swap; src:url("fonts/geist-latin-ext-wght-normal.woff2") format("woff2");
+    unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+  @font-face { font-family:"Geist"; font-style:normal; font-weight:100 900; font-display:swap; src:url("fonts/geist-latin-wght-normal.woff2") format("woff2");
+    unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+  :root { color-scheme: dark; --fg:#f3efe8; --dim:#b9b3a8; --accent:#ffc35c; --ch:#ededed; --ch-now:#ffc35c; --on-accent:#111111; }
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; background:#0b0b0c; color:var(--fg);
-    font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; overflow:hidden; }
+    font: 14px/1.4 "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; overflow:hidden; }
   canvas { position:fixed; inset:0; width:100%; height:100%; display:block; touch-action:none; cursor:grab; }
   body.dragging canvas { cursor:grabbing; }
 
@@ -25,7 +31,7 @@
 
   #ui { position:fixed; left:0; right:0; bottom:0; padding:10px 20px calc(12px + env(safe-area-inset-bottom));
     display:flex; align-items:flex-end; gap:14px;
-    background:#141416d9; backdrop-filter:blur(14px); border-top:1px solid #ffffff1a; }
+    background:rgb(20 20 22 / var(--ui-a,.75)); backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); border-top:1px solid #ffffff1a; }
   #track { position:relative; flex:1; min-width:60px; height:34px; }
   body.author #track { height:58px; }
   #track #slider { position:absolute; left:0; right:0; bottom:4px; width:100%; margin:0; }
@@ -35,43 +41,44 @@
     font-variant-numeric:tabular-nums; line-height:1; user-select:none; }
   .mk i { display:block; font-style:normal; width:20px; height:20px; line-height:20px; margin:0 auto 3px; border-radius:50%;
     background:var(--ch); color:var(--on-accent); font-weight:700; font-size:11px; }
-  .mk.first i { background:var(--first); } .mk.last i { background:var(--last); } .mk.sel i { background:var(--ch-now); box-shadow:0 0 0 3px color-mix(in srgb, var(--ch-now) 40%, transparent); }
+  .mk.sel i { background:var(--ch-now); box-shadow:0 0 0 3px color-mix(in srgb, var(--ch-now) 40%, transparent); }
   .mk:hover i { transform:scale(1.15); }
   #clock { color:var(--dim); font-variant-numeric:tabular-nums; font-size:12px; letter-spacing:.04em; padding-bottom:7px; white-space:nowrap; display:none; }
   body.author #clock { display:block; }
   #playBtn, #modeBtn, #clock { margin-bottom:0; }
   #playBtn, #modeBtn { align-self:flex-end; margin-bottom:2px; }
+  /* Restart sits on the same centre line as the play button and the clock (play is 44px tall, Restart 38px, both bottom-aligned) */
+  body.author #resetBtn { align-self:flex-end; margin-bottom:calc((44px - var(--rh, 38px)) / 2); }
   #ptsRow { position:fixed; right:20px; top:18px; display:flex; gap:8px; }
-  #ptsRow button { background:#141416d9; backdrop-filter:blur(14px); height:36px; box-sizing:border-box; padding-top:0; padding-bottom:0; border-color:#ffffff1f; }
+  #ptsRow button { background:rgb(20 20 22 / var(--ui-a,.75)); backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); height:36px; box-sizing:border-box; padding-top:0; padding-bottom:0; border-color:#ffffff1f; }
   body:not(.has-path) #modeBtn { display:none; }
+  body.author:not(.previewing) #modeBtn { display:none; } /* author view: the T key still switches tour / free roam */
   #ui { transition:opacity .45s ease, transform .3s ease, visibility .45s; }
   body:not(.author)[data-mode="free"] #ui { opacity:0; visibility:hidden; pointer-events:none; transform:translateY(90px); }
   @keyframes fadeIn { from { opacity:0 } to { opacity:1 } }
   .tour-hint, .free-hint, #ptsRow button { animation:fadeIn .45s ease; }
   @media (prefers-reduced-motion:reduce) { #ui, .tour-hint, .free-hint, #pts, #ptsRow button { transition:none !important; animation:none; } }
-  #pts { position:fixed; right:20px; top:62px; width:230px; max-height:calc(100vh - 62px - 110px); overflow:auto; padding:8px; border-radius:12px;
-    background:#141416e6; backdrop-filter:blur(14px); border:1px solid #ffffff1a; font-size:13px; }
-  /* Chapters panel eases in and out (display is animated too, so hiding waits for the fade) */
-  #pts { transition:opacity .4s cubic-bezier(.22,.61,.36,1), transform .4s cubic-bezier(.22,.61,.36,1), display .4s allow-discrete, overlay .4s allow-discrete; transform-origin:top right; }
-  #pts[hidden] { display:none; opacity:0; transform:translateY(-10px) scale(.98); }
-  @starting-style { #pts:not([hidden]) { opacity:0; transform:translateY(-10px) scale(.98); } }
+  #pts { position:fixed; right:20px; top:62px; width:max-content; min-width:230px; max-width:min(360px, calc(100vw - 40px)); max-height:calc(100vh - 62px - 110px); overflow:auto; padding:8px; border-radius:12px;
+    background:rgb(20 20 22 / var(--ui-a,.75)); backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); border:1px solid #ffffff1a; font-size:13px; }
+  /* Chapters panel: slides in from the right edge (right to left) and back out the same way, easing in and out. It is never display:none, so the slide works the same in every browser and every mode */
+  #pts { transition:opacity .45s cubic-bezier(.65,0,.35,1), transform .45s cubic-bezier(.65,0,.35,1), visibility .45s; transform-origin:top right; }
+  #pts[hidden] { display:block; visibility:hidden; pointer-events:none; opacity:0; transform:translateX(calc(100% + 40px)); }
   #pts .empty { color:var(--dim); padding:8px; }
   #pts .pt { display:flex; align-items:center; gap:10px; padding:6px 8px; border-radius:8px; cursor:pointer; }
   #pts .pt:hover { background:#ffffff14; }
   #pts .pt.sel { background:color-mix(in srgb, var(--ch-now) 20%, transparent); }
   #pts .pt b { width:22px; height:22px; line-height:22px; text-align:center; border-radius:50%; background:var(--ch); color:var(--on-accent); font-size:12px; flex:none; }
-  #pts .pt.first b { background:var(--first); } #pts .pt.last b { background:var(--last); }
   #pts .pt.sel b { background:var(--ch-now); box-shadow:0 0 0 3px color-mix(in srgb, var(--ch-now) 40%, transparent); } /* the selected point in the editor list is gold, like the active chapter in preview */
   /* visitor chapters: grey dots, lit only for the chapter you are in */
   body:not(.author) #pts .pt b, body.previewing #pts .pt b { background:var(--ch); }
   body:not(.author) #pts .pt.now b, body.previewing #pts .pt.now b { background:var(--ch-now); box-shadow:0 0 0 3px color-mix(in srgb, var(--ch-now) 40%, transparent); }
   body:not(.author) .ch i, body.previewing .ch i { background:var(--ch); }
   body:not(.author) .ch.now i, body.previewing .ch.now i { background:var(--ch-now); box-shadow:0 0 0 3px color-mix(in srgb, var(--ch-now) 40%, transparent); transform:scale(1.2); }
-  #pts .pt .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; color:var(--fg); }
+  #pts .pt .nm { white-space:normal; overflow-wrap:anywhere; min-width:0; color:var(--fg); } /* full chapter names, wrapping if a name is very long */
   #pts .pt .nm.dflt { color:var(--dim); }
   #pts .nmIn { flex:1; min-width:0; font:inherit; color:var(--fg); background:#0008; border:1px solid #f5f3f140; border-radius:6px; padding:2px 6px; outline:none; }
   #pts .nmIn:focus { border-color:var(--ch-now); }
-  #pts .ren { padding:0 6px; font-size:12px; opacity:0; border:none; background:none; }
+  #pts .ren { padding:0 4px; display:flex; align-items:center; justify-content:center; opacity:0; border:none; background:none; color:var(--fg); cursor:pointer; flex:none; } #pts .ren svg { display:block; }
   #pts .pt:hover .ren, #pts .pt.sel .ren { opacity:.7; } #pts .ren:hover { opacity:1; }
   #pts .pt span { flex:1; color:var(--dim); } #pts .pt em { font-style:normal; font-variant-numeric:tabular-nums; }
   body:not(.has-path) #ui { display:none; }
@@ -86,8 +93,8 @@
     -webkit-mask-image:linear-gradient(to top,#000 0%,#000 35%,transparent 100%); mask-image:linear-gradient(to top,#000 0%,#000 35%,transparent 100%); }
   #ui::after { content:""; position:absolute; left:0; right:0; bottom:0; height:230px; z-index:-1; pointer-events:none;
     background:linear-gradient(to top,rgba(10,10,12,.64) 0%,rgba(10,10,12,.58) 20%,rgba(10,10,12,.42) 45%,rgba(10,10,12,.21) 70%,rgba(10,10,12,.06) 88%,rgba(10,10,12,0) 100%); }
-  #ui #playBtn { width:44px; height:44px; padding:0; margin:0; border-radius:50%; border:1px solid #ffffff4d; background:#141416f2; display:flex; align-items:center; justify-content:center; font-size:14px; line-height:1; }
-  #ui #playBtn:hover { background:#2a2a2e; }
+  #ui #playBtn { width:44px; height:44px; padding:0; margin:0; border-radius:50%; border:1px solid #ffffff4d; background:rgb(20 20 22 / var(--ui-a,.75)); display:flex; align-items:center; justify-content:center; font-size:14px; line-height:1; }
+  #ui #playBtn:hover { background:rgb(42 42 46 / calc(var(--ui-a,.75) + .15)); }
   #ui #clock { color:#d4cfc6; line-height:44px; padding-bottom:0; text-shadow:0 1px 12px rgba(0,0,0,.55); }
   #slider { -webkit-appearance:none; appearance:none; height:2px; border-radius:2px; accent-color:var(--ch-now);
     background:linear-gradient(to right, var(--ch-now) var(--p, 0%), #ffffff4d var(--p, 0%)); }
@@ -113,9 +120,9 @@
   body:not(.author)[data-mode="free"] #vtl { opacity:0; visibility:hidden; pointer-events:none; transform:translateY(90px); }
   #vtl .vin { position:relative; z-index:1; pointer-events:auto; }
   #vtl .vtop { position:relative; display:flex; align-items:flex-end; gap:16px; }
-  #vtl #vPlay, #vtl #vReset { width:44px; height:44px; padding:0; border-radius:50%; border:1px solid #ffffff4d; background:#141416f2;
+  #vtl #vPlay, #vtl #vReset { width:44px; height:44px; padding:0; border-radius:50%; border:1px solid #ffffff4d; background:rgb(20 20 22 / var(--ui-a,.75));
     display:flex; align-items:center; justify-content:center; flex:none; }
-  #vtl #vPlay:hover, #vtl #vReset:hover { background:#2a2a2e; }
+  #vtl #vPlay:hover, #vtl #vReset:hover { background:rgb(42 42 46 / calc(var(--ui-a,.75) + .15)); }
   /* at the end of the tour, Restart takes the place of Play / Pause */
   #vtl #vReset { display:none; width:44px; height:44px; margin:0; order:-1; }
   body.ended #vtl #vReset { display:flex; }
@@ -140,7 +147,7 @@
   #vCapNum { font-size:11px; letter-spacing:.1em; color:#d4cfc6; }
   #vCapName { font-size:24px; letter-spacing:-.01em; color:#fff; white-space:nowrap; }
   #vtl .vmk .lbl { position:absolute; bottom:calc(100% + 4px); left:50%; transform:translateX(-50%); white-space:nowrap; font-size:13px; letter-spacing:.03em;
-    color:#fff; opacity:0; transition:opacity .25s; pointer-events:none; padding:7px 11px; border-radius:8px; background:#141416; border:1px solid #ffffff2e; }
+    color:#fff; opacity:0; transition:opacity .25s; pointer-events:none; padding:7px 11px; border-radius:8px; background:rgb(20 20 22 / var(--ui-a,.75)); border:1px solid #ffffff2e; }
   #vtl .vmk .lbl b { font-weight:400; }
   #vtl .vmk .lbl em { display:inline; font-style:normal; margin-left:7px; color:#d4cfc6; font-size:11px; font-variant-numeric:tabular-nums; }
   #vtl .vmk:hover .lbl, #vtl .vmk:focus-visible .lbl { opacity:1; }
@@ -199,24 +206,31 @@
   body.chapters:not(.author) #track { height:50px; }
   .ch { position:absolute; top:14px; transform:translateX(-50%); pointer-events:auto; cursor:pointer; padding:4px 6px; }
   .ch i { display:block; width:14px; height:14px; border-radius:50%; background:#fff; border:2px solid #111; transition:.15s; }
-  .ch span { position:absolute; bottom:30px; left:50%; transform:translateX(-50%); background:#141416f2; border:1px solid #ffffff1f; padding:3px 9px;
+  .ch span { position:absolute; bottom:30px; left:50%; transform:translateX(-50%); background:rgb(20 20 22 / var(--ui-a,.75)); border:1px solid #ffffff1f; padding:3px 9px;
     border-radius:6px; font-size:12px; white-space:nowrap; opacity:0; pointer-events:none; transition:.15s; }
   .ch:hover span { opacity:1; }
   .ch:hover i { transform:scale(1.3); background:var(--ch-now); }
   body.previewing #paceBtn, body.previewing #editBtn, body.previewing #eraseBtn, body.previewing #colBtn, body.previewing #colPanel { display:none; }
-  body:not(.editing):not(.erasing) #paceBtn, body:not(.editing):not(.erasing) #eraseBtn { display:none; }
   body.author #hint { max-width:min(420px, max(180px, calc(100vw - 800px))); }
   #prevBtn.on { background:var(--ch-now); color:var(--on-accent); }
+  /* active-state styles for the toggle buttons (pick one in UI Settings > Active style) */
+  body[data-act="outline"] #ptsBtn.on, body[data-act="outline"] #editBtn.on, body[data-act="outline"] #prevBtn.on, body[data-act="outline"] #ctBtn.on, body[data-act="outline"] #paceBtn.on, body[data-act="outline"] #speedBtn.on, body[data-act="outline"] #eraseBtn.onNone { background:color-mix(in srgb, var(--ch-now) 14%, transparent); color:var(--ch-now); border-color:var(--ch-now); }
+  body[data-act="dot"] #ptsBtn.on, body[data-act="dot"] #editBtn.on, body[data-act="dot"] #prevBtn.on, body[data-act="dot"] #ctBtn.on, body[data-act="dot"] #paceBtn.on, body[data-act="dot"] #speedBtn.on, body[data-act="dot"] #eraseBtn.onNone { background:rgb(20 20 22 / var(--ui-a,.75)); color:var(--fg); }
+  body[data-act="dot"] #ptsBtn.on::before, body[data-act="dot"] #editBtn.on::before, body[data-act="dot"] #prevBtn.on::before, body[data-act="dot"] #ctBtn.on::before, body[data-act="dot"] #paceBtn.on::before, body[data-act="dot"] #speedBtn.on::before, body[data-act="dot"] #eraseBtn.on::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--ch-now); margin-right:7px; vertical-align:middle; position:relative; top:-1px; }
+  body[data-act="underline"] #ptsBtn.on, body[data-act="underline"] #editBtn.on, body[data-act="underline"] #prevBtn.on, body[data-act="underline"] #ctBtn.on, body[data-act="underline"] #paceBtn.on, body[data-act="underline"] #speedBtn.on, body[data-act="underline"] #eraseBtn.onNone { background:rgb(20 20 22 / var(--ui-a,.75)); color:var(--fg); box-shadow:inset 0 -2px 0 var(--ch-now); }
+  body[data-act="glow"] #ptsBtn.on, body[data-act="glow"] #editBtn.on, body[data-act="glow"] #prevBtn.on, body[data-act="glow"] #ctBtn.on, body[data-act="glow"] #paceBtn.on, body[data-act="glow"] #speedBtn.on, body[data-act="glow"] #eraseBtn.onNone { background:rgb(20 20 22 / var(--ui-a,.75)); color:var(--fg); border-color:var(--ch-now); box-shadow:0 0 0 3px color-mix(in srgb, var(--ch-now) 30%, transparent); }
   #ptsBtn.on, #editBtn.on, #colBtn.on, #ctBtn.on { background:var(--ch-now); color:var(--on-accent); }
   body.editing canvas, body.coling canvas { cursor:crosshair; }
 
-  body.author:not(.editing):not(.previewing) #ctBtn, body.author:not(.editing):not(.previewing) #ctPanel { display:none; } /* Colors stays available in the visitor preview so you can tune colors on the real view */
+  body.author:not(.editing):not(.erasing):not(.previewing) #ctPanel { display:none; } /* Colors stays available in the visitor preview so you can tune colors on the real view */
   #ctPanel { position:fixed; right:266px; top:62px; z-index:3; width:272px; background:#141416f2; color:#f3efe8; border:1px solid #ffffff22; border-radius:12px; padding:12px; font-size:12px; }
   #ctPanel[hidden], #ctBtn[hidden] { display:none; }
   #ctPanel .cr { display:flex; align-items:center; gap:8px; margin-top:8px; }
   #ctPanel .cr span { flex:1; line-height:1.25; } #ctPanel .cr small { display:block; opacity:.6; }
   #ctPanel input[type=color] { width:34px; height:26px; padding:0; border:1px solid #ffffff30; border-radius:6px; background:none; cursor:pointer; }
   #ctPanel input[type=text] { width:78px; font:inherit; font-size:12px; padding:4px 6px; border-radius:6px; border:1px solid #ffffff30; background:#0008; color:inherit; }
+  #ctPanel input[type=range] { width:120px; accent-color:var(--ch-now); cursor:pointer; }
+  #ctPanel select { background:#1c1c20; color:#f3efe8; border:1px solid #ffffff2e; border-radius:6px; padding:4px 6px; font:inherit; }
   #ctPanel .cb { display:flex; gap:6px; margin-top:12px; }
   #ctPanel button { font:inherit; font-size:12px; padding:5px 10px; border-radius:7px; border:1px solid #ffffff30; background:#ffffff12; color:inherit; cursor:pointer; }
   #ctPanel button:hover { background:#ffffff26; }
@@ -230,33 +244,33 @@
   #colPanel small { opacity:.65; display:block; margin-top:6px; }
   /* Top-left legend: a dark frosted pill so it reads over bright or busy parts of the scene */
   #hint { position:fixed; left:20px; top:18px; max-width:min(420px, calc(100vw - 300px)); color:#f3efe8; font-size:12.5px; line-height:1.45; letter-spacing:.01em; text-align:left; pointer-events:none;
-    padding:8px 14px; border-radius:10px; background:#141416d9; backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border:1px solid #ffffff1f; box-shadow:0 4px 18px #0006; }
+    padding:8px 14px; border-radius:10px; background:rgb(20 20 22 / var(--ui-a,.75)); backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); -webkit-backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); border:1px solid #ffffff1f; box-shadow:0 4px 18px #0006; }
   /* the control hint shows until the visitor first moves in a mode, then eases out and a small "?" eases in at the top left; hover or tap it to bring the hint back */
   #hint { transition:opacity .4s cubic-bezier(.22,.61,.36,1), transform .4s cubic-bezier(.22,.61,.36,1), visibility .4s; }
   #hintQ { display:flex; position:fixed; left:20px; top:18px; width:30px; height:30px; padding:0; border-radius:50%; align-items:center; justify-content:center;
-    font-size:14px; line-height:1; color:#f3efe8; background:#141416d9; border:1px solid #ffffff3d; backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); z-index:4;
+    font-size:14px; line-height:1; color:#f3efe8; background:rgb(20 20 22 / var(--ui-a,.75)); border:1px solid #ffffff3d; backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); -webkit-backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); z-index:4;
     opacity:0; visibility:hidden; transform:scale(.8); pointer-events:none;
     transition:opacity .4s cubic-bezier(.22,.61,.36,1) .15s, transform .4s cubic-bezier(.22,.61,.36,1) .15s, visibility .4s, background .2s; }
-  #hintQ:hover, body.hint-open #hintQ { background:#2a2a2e; }
+  #hintQ:hover, body.hint-open #hintQ { background:rgb(42 42 46 / calc(var(--ui-a,.75) + .15)); }
   #hintQ .x { display:none; }
   body.hint-pinned #hintQ .q { display:none; }
   body.hint-pinned #hintQ .x { display:block; }
-  body:not(.author).moved-tour[data-mode="tour"] #hintQ,
-  body:not(.author).moved-free[data-mode="free"] #hintQ,
+  body.moved-tour[data-mode="tour"] #hintQ,
+  body.moved-free[data-mode="free"] #hintQ,
   body.previewing.moved-tour[data-mode="tour"] #hintQ,
   body.previewing.moved-free[data-mode="free"] #hintQ { opacity:1; visibility:visible; transform:none; pointer-events:auto; }
-  body:not(.author).moved-tour[data-mode="tour"]:not(.hint-open) #hint,
-  body:not(.author).moved-free[data-mode="free"]:not(.hint-open) #hint,
+  body.moved-tour[data-mode="tour"]:not(.hint-open) #hint,
+  body.moved-free[data-mode="free"]:not(.hint-open) #hint,
   body.previewing.moved-tour[data-mode="tour"]:not(.hint-open) #hint,
   body.previewing.moved-free[data-mode="free"]:not(.hint-open) #hint { opacity:0; visibility:hidden; transform:translateY(-6px); }
-  body:not(.author).moved-tour[data-mode="tour"] #hint,
-  body:not(.author).moved-free[data-mode="free"] #hint,
+  body.moved-tour[data-mode="tour"] #hint,
+  body.moved-free[data-mode="free"] #hint,
   body.previewing.moved-tour[data-mode="tour"] #hint,
   body.previewing.moved-free[data-mode="free"] #hint { left:58px; }
   body[data-mode="free"] .tour-hint, body[data-mode="free"] .tour-hint-touch, body[data-mode="tour"] .free-hint { display:none; }
 
   #author { position:fixed; left:20px; top:52px; padding:12px 14px; border-radius:12px; background:#141416d9;
-    border:1px solid #ffffff1a; backdrop-filter:blur(14px); font-size:12px; max-width:330px; }
+    border:1px solid #ffffff1a; backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); font-size:12px; max-width:330px; }
   #author b { color:var(--ch-now); font-weight:600; }
   #author kbd { background:#ffffff1c; border-radius:4px; padding:1px 6px; font:inherit; font-family:ui-monospace,Consolas,monospace; }
   #author .row { display:flex; justify-content:space-between; gap:16px; margin-top:4px; color:var(--dim); }
@@ -266,11 +280,11 @@
   /* touch free roam: stick bottom-left, Up / Down bottom-right, drag anywhere else to look */
   #pad, #vert { display:none; position:fixed; z-index:2; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; touch-action:none; }
   #pad { left:calc(22px + env(safe-area-inset-left)); bottom:calc(28px + env(safe-area-inset-bottom)); width:132px; height:132px; border-radius:50%;
-    background:#141416b3; border:1px solid #ffffff33; backdrop-filter:blur(10px); transition:border-color .2s, box-shadow .2s; }
+    background:rgb(20 20 22 / var(--ui-a,.75)); border:1px solid #ffffff33; backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); transition:border-color .2s, box-shadow .2s; }
   #pad.fast { border-color:var(--ch-now); box-shadow:0 0 0 2px #f5f3f140; }
   #stick { position:absolute; left:50%; top:50%; width:54px; height:54px; border-radius:50%; background:#f3efe8d9; transform:translate(-50%,-50%); pointer-events:none; }
   #vert { right:calc(22px + env(safe-area-inset-right)); bottom:calc(28px + env(safe-area-inset-bottom)); flex-direction:column; gap:12px; }
-  #vert button { width:64px; height:64px; padding:0; border-radius:50%; font-size:12px; background:#141416b3; backdrop-filter:blur(10px); touch-action:none; }
+  #vert button { width:64px; height:64px; padding:0; border-radius:50%; font-size:12px; background:rgb(20 20 22 / var(--ui-a,.75)); backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); touch-action:none; }
   #vert button.held { background:var(--ch-now); color:var(--on-accent); }
   .free-hint-touch, .tour-hint-touch { display:none; }
   @media (pointer:coarse) {
@@ -286,23 +300,23 @@
   @media (max-width:640px), (pointer:coarse) {
     #title { display:none; }
     body { --tb:calc(12px + env(safe-area-inset-top)); --hintH:40px; }
-    body:not(.author).moved-tour[data-mode="tour"],
-    body:not(.author).moved-free[data-mode="free"],
+    body.moved-tour[data-mode="tour"],
+    body.moved-free[data-mode="free"],
     body.previewing.moved-tour[data-mode="tour"],
     body.previewing.moved-free[data-mode="free"] { --hintH:0px; }
-    body:not(.author).moved-tour[data-mode="tour"].hint-open,
-    body:not(.author).moved-free[data-mode="free"].hint-open,
+    body.moved-tour[data-mode="tour"].hint-open,
+    body.moved-free[data-mode="free"].hint-open,
     body.previewing.moved-tour[data-mode="tour"].hint-open,
     body.previewing.moved-free[data-mode="free"].hint-open { --hintH:40px; }
     #hint { left:16px; right:16px; top:calc(var(--tb) + 44px); bottom:auto; max-width:none; padding:0; border:0; border-radius:0; background:none; box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none;
       display:flex; justify-content:center; text-align:center; font-size:12.5px; line-height:16px; color:#f3efe8e0; text-shadow:none; z-index:3; }
-    #hint span { flex:1; padding:8px 14px; border-radius:12px; background:rgba(20,20,22,.5); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); }
-    body:not(.author).moved-tour[data-mode="tour"] #hint,
-    body:not(.author).moved-free[data-mode="free"] #hint,
+    #hint span { flex:1; padding:8px 14px; border-radius:12px; background:rgb(20 20 22 / var(--ui-a,.75)); backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); -webkit-backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); }
+    body.moved-tour[data-mode="tour"] #hint,
+    body.moved-free[data-mode="free"] #hint,
     body.previewing.moved-tour[data-mode="tour"] #hint,
     body.previewing.moved-free[data-mode="free"] #hint { left:16px; }
-    #hintQ:hover { background:#141416d9; }
-    body.hint-open #hintQ { background:#2a2a2e; }
+    #hintQ:hover { background:rgb(20 20 22 / var(--ui-a,.75)); }
+    body.hint-open #hintQ { background:rgb(42 42 46 / calc(var(--ui-a,.75) + .15)); }
     #hintQ { left:16px; top:var(--tb); width:36px; height:36px;
       transition:opacity .4s cubic-bezier(.22,.61,.36,1) .15s, transform .4s cubic-bezier(.22,.61,.36,1) .15s, visibility .4s, background .2s, top .4s cubic-bezier(.22,.61,.36,1); }
     #resetBtn { display:none; width:38px; height:38px; padding:0; border-radius:50%; font-size:18px; line-height:1; flex:none; }
@@ -312,46 +326,82 @@
     body:not(.author) #pts { right:16px; top:calc(var(--tb) + 44px + var(--hintH)); }
   }
   /* author helpers: live coordinates, and a small window showing how the selected point will look in the tour */
-  #coords { position:fixed; left:20px; bottom:calc(96px + var(--gh)); z-index:2; padding:7px 11px; border-radius:9px; background:#141416d9; border:1px solid #ffffff1f;
+  #coords { position:fixed; left:20px; bottom:calc(var(--uh) + var(--gh)); z-index:2; padding:7px 11px; border-radius:9px; background:rgb(20 20 22 / var(--ui-a,.75)); border:1px solid #ffffff1f;
     color:#f3efe8; font:12px/1.5 ui-monospace,Consolas,monospace; font-variant-numeric:tabular-nums; pointer-events:none; white-space:pre; }
   #coords i { font-style:normal; color:var(--dim); }
-  #erasePanel { position:fixed; right:20px; bottom:calc(96px + var(--gh)); z-index:2; width:300px; padding:10px 12px; border-radius:10px; background:#141416e6; border:1px solid #ffffff22; color:#f3efe8; font-size:12px; line-height:1.45; }
+  #erasePanel { position:fixed; right:20px; bottom:calc(var(--uh) + var(--gh)); z-index:2; width:300px; padding:10px 12px; border-radius:10px; background:#141416e6; border:1px solid #ffffff22; color:#f3efe8; font-size:12px; line-height:1.45; }
   #erasePanel[hidden] { display:none; }
   #erasePanel .eHead { display:flex; justify-content:space-between; margin-bottom:4px; } #erasePanel b { color:#ff7a7a; }
   #erasePanel .eRow { margin-top:6px; color:#d8d3ca; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   #erasePanel input[type=range] { width:130px; vertical-align:middle; }
   #erasePanel button { background:#ffffff1c; color:#f3efe8; border:1px solid #ffffff2a; border-radius:6px; padding:4px 9px; cursor:pointer; font-size:12px; }
+  #erasePanel button.primary { background:var(--ch-now); border-color:var(--ch-now); color:var(--on-accent); font-weight:600; } #erasePanel button.primary:disabled { background:#ffffff1c; border-color:#ffffff2a; color:#f3efe8; font-weight:400; }
+  #eraseNameIn { flex:1; min-width:0; background:#ffffff14; color:#f3efe8; border:1px solid #ffffff2a; border-radius:6px; padding:4px 8px; font:inherit; font-size:12px; } #eraseNameIn::placeholder { color:#f3efe880; }
+  #erasePanel select { background:#ffffff1c; color:#f3efe8; border:1px solid #ffffff2a; border-radius:6px; padding:4px 6px; font-size:12px; max-width:150px; } #erasePanel select:disabled { opacity:.4; } #erasePanel select option { color:#111; }
+  #eraseDraft { color:var(--ch-now) !important; font-weight:600; } #eraseDraft .dot { width:7px; height:7px; border-radius:50%; background:var(--ch-now); flex:none; }
+  #eraseAsk { position:fixed; inset:0; z-index:90; display:flex; align-items:center; justify-content:center; background:#0008; }
+  #eraseAsk[hidden] { display:none; } #eraseAsk .box { background:rgb(20 20 22 / .96); color:var(--fg); border:1px solid #ffffff2a; border-radius:12px; padding:18px 20px; width:min(360px, calc(100vw - 40px)); font:13px/1.45 var(--font, system-ui); }
+  #eraseAsk b { display:block; font-size:15px; margin-bottom:6px; } #eraseAsk .row { display:flex; gap:8px; margin-top:14px; flex-wrap:wrap; }
+  #eraseAsk button { background:#ffffff1c; color:var(--fg); border:1px solid #ffffff2a; border-radius:6px; padding:6px 12px; cursor:pointer; font-size:13px; } #eraseAsk button.primary { background:var(--ch-now); border-color:var(--ch-now); color:var(--on-accent); font-weight:600; }
   #erasePanel button:hover { background:#ffffff30; }
-  #eraseBtn.on { background:#ff6b6b; color:var(--on-accent); }
+  #eraseBtn.on { background:var(--ch-now); color:var(--on-accent); }
   #erasePanel .seg { display:inline-flex; } #erasePanel .seg button { border-radius:0; } #erasePanel .seg button:first-child { border-radius:6px 0 0 6px; } #erasePanel .seg button:last-child { border-radius:0 6px 6px 0; margin-left:-1px; }
-  #erasePanel .seg button.on { background:#ffc35c; color:#1a1a1a; border-color:#ffc35c; }
+  #erasePanel #eraseTool button { display:inline-flex; align-items:center; gap:6px; } #erasePanel #eraseTool svg { flex:none; display:block; }
+  #erasePanel .seg button.on { background:var(--ch-now); color:var(--on-accent); border-color:var(--ch-now); }
   #erasePanel button.danger { background:#ff6b6b; border-color:#ff6b6b; color:var(--on-accent); font-weight:600; } #erasePanel button:disabled { opacity:.4; cursor:default; } #erasePanel small { opacity:.6; }
   #erasePanel { width:400px; }
-  #erasePanel .eSec { display:grid; grid-template-columns:52px 1fr; gap:6px 8px; align-items:start; padding:7px 0 2px; margin-top:7px; border-top:1px solid #ffffff14; }
+  #erasePanel .eSec { display:flex; flex-direction:column; gap:6px; padding:9px 0 2px; margin-top:8px; border-top:1px solid #ffffff14; }
   #erasePanel .eSec[hidden] { display:none; }
-  #erasePanel .eLab { color:#9a958c; font-size:11px; text-transform:uppercase; letter-spacing:.05em; padding-top:5px; }
+  #erasePanel .eRow[hidden] { display:none; }
+  #erasePanel .info { display:inline-flex; align-items:center; color:#9a958c; cursor:help; } #erasePanel .info:hover, #erasePanel .info:focus { color:var(--ch-now); outline:none; }
+  #erasePanel .eLab { color:#9a958c; font-size:11px; text-transform:uppercase; letter-spacing:.05em; padding:0; }
   #erasePanel .eCtl { display:flex; flex-wrap:wrap; gap:7px 8px; align-items:center; }
   #erasePanel .eSl { display:flex; align-items:center; gap:7px; } #erasePanel .eSl input[type=range] { width:120px; }
   #erasePanel .dims { display:flex; gap:7px; flex-wrap:wrap; align-items:center; } #erasePanel .dims label { display:flex; gap:4px; align-items:center; }
   #erasePanel .dl { width:46px; color:#9a958c; font-size:11px; } #erasePanel small.wide { flex-basis:100%; line-height:1.35; }
   #erasePanel input[type=number] { width:62px; background:#0008; color:inherit; border:1px solid #ffffff30; border-radius:6px; padding:3px 4px; font:inherit; }
   #erasePanel label.scrub { cursor:ew-resize; } #erasePanel label.scrub input { cursor:text; } body.scrubbing, body.scrubbing * { user-select:none !important; cursor:ew-resize !important; }
+  /* author panels glide when the speed graph opens/closes (Edit <-> Erase) instead of jumping */
+  #coords, #erasePanel, #pip, #pipChip { transition:bottom .4s cubic-bezier(.22,.61,.36,1); }
+  #erasePanel:not([hidden]) { animation:erasePanelIn .4s cubic-bezier(.22,.61,.36,1); }
+  @keyframes erasePanelIn { from { opacity:0; transform:translateY(14px); } to { opacity:1; transform:none; } }
+  body.pipMoving #pip { transition:none; }
+  /* Author timeline (edit and default modes) (After Effects style): time ruler, chapter markers on their times, a lane of the stretches between them, and a playhead */
+  #ruler, #lane, #playhead { display:none; }
+  body.author #track { transition:height .3s cubic-bezier(.22,.61,.36,1); }
+  body.author #track { height:64px; }
+  body.author #slider { visibility:hidden; pointer-events:none; } /* the playhead on the ruler is the one scrubber */
+  body.author #ruler { display:block; position:absolute; left:0; right:0; top:0; height:18px; cursor:col-resize; touch-action:none; }
+  #ticks { position:absolute; inset:0; pointer-events:none; }
+  #ticks span { position:absolute; top:0; height:100%; padding-left:3px; border-left:1px solid #ffffff4d; font-size:10px; line-height:16px; color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #ticks span.mn { height:38%; border-left-color:#ffffff26; }
+  body.editing .endEdit { cursor:text; } body.editing #clkEnd { border-bottom:1px dotted currentColor; } body.editing .endEdit:hover { color:var(--ch-now); } /* the end time can only be typed in edit mode */
+  .tIn { width:64px; font:inherit; color:#f3efe8; background:#000a; border:1px solid var(--ch-now); border-radius:4px; padding:0 4px; outline:none; text-align:right; }
+  #clkEnd .tIn { height:20px; }
+  body.author #marks { top:22px; }
+  body.author #lane::before { content:""; position:absolute; left:8px; right:8px; top:13px; height:2px; border-radius:2px; background:#ffffff59; } /* the timeline line the chapter dots sit on */
+  body.author #lane { display:block; position:absolute; left:0; right:0; top:18px; bottom:0; cursor:col-resize; touch-action:none; }
+  body.author #playhead { display:block; position:absolute; top:0; bottom:0; width:0; pointer-events:none; z-index:3; }
+  #playhead::before { content:""; position:absolute; left:-.5px; top:0; bottom:0; width:1.5px; background:var(--ch-now); }
+  #playhead i { position:absolute; left:-5px; top:0; width:10px; height:10px; background:var(--ch-now); clip-path:polygon(0 0,100% 0,50% 100%); }
   body.erasing.boxtool canvas { cursor:crosshair; }
   /* Erase mode: no chapter list, and the controls hint folds into the "?" like in the visitor preview */
-  body.erasing #pts, body.erasing #ptsBtn { display:none !important; }
   body.erasing #hintQ { opacity:1; visibility:visible; transform:none; pointer-events:auto; }
   body.erasing:not(.hint-open) #hint { opacity:0; visibility:hidden; transform:translateY(-6px); }
   body.erasing #hint { left:58px; }
   #brushCur.rem { border-style:dashed; border-color:#ff6b6b; background:#ff6b6b22; }
-  #brushCur { position:fixed; z-index:3; pointer-events:none; border:2px solid #ffc35c; background:#ffc35c22; border-radius:50%; transform:translate(-50%,-50%); display:none; }
+  #brushCur { position:fixed; z-index:3; pointer-events:none; border:2px solid var(--ch-now); background:color-mix(in srgb, var(--ch-now) 13%, transparent); border-radius:50%; transform:translate(-50%,-50%); display:none; }
   #brushCur.show { display:block; }
   body.erasing canvas { cursor:none; }
   /* with the Erase panel open at the bottom right, keep the Points list and the camera preview clear of it */
-  body.erasing #pts { max-height:calc(100vh - 62px - 96px - 200px); }
-  body.erasing #pip, body.erasing #pipChip { bottom:calc(310px + var(--gh)); }
-  #pip { position:fixed; right:20px; bottom:calc(96px + var(--gh)); width:440px; height:248px; z-index:2; border:1px solid #ffffff55; border-radius:8px;
+  body.erasing #pts { max-height:calc(100vh - 62px - var(--uh) - 200px); }
+  /* Erase mode hides the playbar, so its panel and the coords sit at the very bottom; the camera preview moves to the left above the coords */
+  body.erasing #erasePanel, body.erasing #coords { bottom:20px; }
+  body.erasing #erasePanel { max-height:calc(100vh - 40px); overflow-y:auto; }
+  body.erasing #pip, body.erasing #pipChip { right:auto; left:20px; bottom:96px; }
+  #pip { position:fixed; right:20px; bottom:calc(var(--uh) + var(--gh)); width:440px; height:248px; z-index:2; border:1px solid #ffffff55; border-radius:8px;
     box-shadow:0 6px 24px #0008; overflow:hidden; }
-  #pip[hidden], #pipChip[hidden] { display:none; }
+  #pip[hidden], #pipChip[hidden] { display:none !important; }
   #pip .pipLabel { position:absolute; right:0; top:0; display:flex; align-items:center; gap:8px; padding:3px 4px 3px 10px; background:#141416d9; color:#f3efe8; font-size:11px; letter-spacing:.03em; border-bottom-left-radius:8px; cursor:grab; touch-action:none; user-select:none; }
   body.pipMoving, body.pipMoving * { cursor:grabbing !important; }
   #pip .pipLabel button { all:unset; cursor:pointer; width:20px; height:18px; line-height:16px; text-align:center; border-radius:5px; font-size:14px; }
@@ -359,23 +409,40 @@
   #pip .pipGrip { position:absolute; left:0; top:0; width:22px; height:22px; cursor:nwse-resize; touch-action:none;
     background:linear-gradient(135deg, #ffffffcc 0 2px, transparent 2px 5px, #ffffffcc 5px 7px, transparent 7px 10px, #ffffffcc 10px 12px, transparent 12px); border-top-left-radius:8px; opacity:.75; }
   #pip .pipGrip:hover { opacity:1; }
-  #pipChip { position:fixed; right:20px; bottom:calc(96px + var(--gh)); z-index:2; height:32px; padding:0 12px; border-radius:8px; background:#141416d9; backdrop-filter:blur(14px); color:#f3efe8; border:1px solid #ffffff2a; font-size:12px; cursor:pointer; }
-  #flash { position:fixed; left:50%; top:74px; transform:translate(-50%,-8px); background:#141416ee; padding:8px 16px;
-    border-radius:999px; border:1px solid #ffffff1f; opacity:0; transition:.25s; pointer-events:none; }
+  #pipChip { position:fixed; right:20px; bottom:calc(var(--uh) + var(--gh)); z-index:2; height:32px; padding:0 12px; border-radius:8px; display:flex; align-items:center; gap:7px; background:rgb(20 20 22 / var(--ui-a,.75)); backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); color:#f3efe8; border:1px solid #ffffff2a; font-size:12px; cursor:pointer; }
+  /* Edit on/off: the author buttons stagger in (starting next to Edit) and stagger back out in reverse, easing in and out; their width collapses so the row slides smoothly */
+  #ctBtn, #eraseBtn, #speedBtn, #paceBtn { max-width:200px; overflow:hidden; white-space:nowrap;
+    transition:opacity .34s cubic-bezier(.65,0,.35,1), transform .34s cubic-bezier(.65,0,.35,1), max-width .4s cubic-bezier(.65,0,.35,1), padding .4s cubic-bezier(.65,0,.35,1), margin .4s cubic-bezier(.65,0,.35,1), border-width .4s, visibility .4s, background .2s, color .2s; }
+  #ctBtn { transition-delay:0s,0s,0s,0s,0s,0s,0s,0s,0s; } #eraseBtn { transition-delay:.06s,.06s,.06s,.06s,.06s,.06s,.06s,0s,0s; }
+  #speedBtn { transition-delay:.12s,.12s,.12s,.12s,.12s,.12s,.12s,0s,0s; } #paceBtn { transition-delay:.18s,.18s,.18s,.18s,.18s,.18s,.18s,0s,0s; }
+  body:not(.editing):not(.erasing) #eraseBtn, body:not(.editing):not(.erasing) #speedBtn, body:not(.editing):not(.erasing) #paceBtn, body.author:not(.editing):not(.erasing):not(.previewing) #ctBtn {
+    max-width:0; padding-left:0; padding-right:0; margin-right:-8px; border-width:0; opacity:0; transform:translateX(14px) scale(.94); visibility:hidden; pointer-events:none; }
+  body:not(.editing):not(.erasing) #paceBtn, body.author:not(.editing):not(.erasing):not(.previewing) #ctBtn { transition-delay:0s,0s,0s,0s,0s,0s,0s,0s,0s; }
+  body:not(.editing):not(.erasing) #paceBtn { transition-delay:0s,0s,0s,0s,0s,0s,0s,0s,0s; }
+  body:not(.editing):not(.erasing) #speedBtn { transition-delay:.06s,.06s,.06s,.06s,.06s,.06s,.06s,0s,0s; }
+  body:not(.editing):not(.erasing) #eraseBtn { transition-delay:.12s,.12s,.12s,.12s,.12s,.12s,.12s,0s,0s; }
+  body.author:not(.editing):not(.erasing):not(.previewing) #ctBtn { transition-delay:.18s,.18s,.18s,.18s,.18s,.18s,.18s,0s,0s; }
+  @media (prefers-reduced-motion:reduce) { #ctBtn, #eraseBtn, #speedBtn, #paceBtn { transition:none !important; } }
+  /* notices: identical look to the controls hint (same frosted pill, border, shadow and type). At the top centre, dropping below anything it would touch. */
+  #flash { position:fixed; left:50%; top:74px; transform:translate(-50%,-8px); max-width:min(560px, calc(100vw - 40px));
+    padding:8px 14px; border-radius:10px; background:rgb(20 20 22 / var(--ui-a,.75)); backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); -webkit-backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); border:1px solid #ffffff1f; box-shadow:0 4px 18px #0006;
+    color:#f3efe8; font-size:12.5px; line-height:1.45; letter-spacing:.01em; text-align:left; opacity:0; transition:.25s; pointer-events:none; user-select:none; }
   #flash.show { opacity:1; transform:translate(-50%,0); }
-  #pacePanel { position:fixed; right:20px; top:62px; z-index:3; width:220px; padding:12px; border-radius:10px; background:#141416f2; border:1px solid #ffffff22; color:#f3efe8; font-size:12px; backdrop-filter:blur(14px); }
+  @media (min-width:1400px) { #flash { top:18px; } }
+  #pacePanel { position:fixed; right:20px; top:62px; z-index:3; width:220px; padding:12px; border-radius:10px; background:#141416f2; border:1px solid #ffffff22; color:#f3efe8; font-size:12px; backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); }
   #pacePanel[hidden] { display:none; }
   #pacePanel .pRow { display:flex; gap:6px; align-items:center; margin-top:8px; }
   #pacePanel input { width:54px; height:30px; border-radius:6px; border:1px solid #ffffff2a; background:#0e0e10; color:#f3efe8; font-size:14px; padding:0 8px; }
   #pacePanel button { flex:1; height:30px; border-radius:6px; border:1px solid #ffffff2a; background:#ffffff14; color:#f3efe8; cursor:pointer; }
   #pacePanel #paceGo { background:var(--ch-now); color:var(--on-accent); border-color:transparent; }
   #paceBtn.on { background:var(--ch-now); color:var(--on-accent); }
-  :root { --gh:0px; --gph:300px; }
+  :root { --gh:0px; --gph:300px; --uh:96px; }
+  body.author { --uh:100px; }
   body.speedon.editing { --gh:calc(var(--gph) + 12px); }
   #speedGrip { position:absolute; left:0; right:0; top:-5px; height:10px; cursor:ns-resize; z-index:4; display:flex; justify-content:center; align-items:center; }
   #speedGrip::after { content:""; width:44px; height:4px; border-radius:2px; background:#f5f3f140; }
   #speedGrip:hover::after { background:#ffffff90; }
-  #speedPanel { position:absolute; left:0; right:0; bottom:calc(100% + 12px); height:var(--gph); z-index:3; border-radius:10px; background:#141416f2; border:1px solid #ffffff22; color:#f3efe8; font-size:12px; backdrop-filter:blur(14px); display:flex; flex-direction:column; }
+  #speedPanel { position:absolute; left:0; right:0; bottom:calc(100% + 12px); height:var(--gph); z-index:3; border-radius:10px; background:#141416f2; border:1px solid #ffffff22; color:#f3efe8; font-size:12px; backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); display:flex; flex-direction:column; }
   #speedPanel[hidden], body:not(.editing) #speedPanel { display:none; }
   #speedPanel .spHead { display:flex; align-items:center; gap:12px; padding:7px 10px 0; }
   #speedPanel .spHead b { color:#f5f3f1; font-weight:600; }
@@ -387,9 +454,9 @@
   #speedPanel .spTabs button.on { background:var(--ch-now); color:var(--on-accent); border-color:transparent; }
   #speedPanel [hidden] { display:none; }
   #speedPanel #speedCv { position:relative; inset:auto; flex:1 1 0; width:100%; height:auto; min-height:0; display:block; touch-action:none; cursor:default; }
-  body.erasing #speedBtn, body:not(.editing):not(.erasing) #speedBtn { display:none; }
+  body.erasing #speedBtn { display:none; }
   /* Erase mode: just the scene and the erase panel. Hide the other tools, the timeline track and the path drawn in the scene */
-  body.erasing #paceBtn, body.erasing #ctBtn, body.erasing #ctPanel, body.erasing #speedBtn, body.erasing #speedPanel, body.erasing #ui, body.erasing #vtl { display:none !important; }
+  body.erasing #speedBtn, body.erasing #speedPanel, body.erasing #paceBtn, body.erasing #pacePanel, body.erasing #ui, body.erasing #vtl { display:none !important; } /* while erasing: Auto-pace and Graphs are hidden; UI Settings, Chapters, Preview and Edit stay */
   #speedBtn.on { background:var(--ch-now); color:var(--on-accent); }
 </style>
 </head>
@@ -397,15 +464,15 @@
   <div id="veil"></div>
   <div id="title"></div>
   <div id="ptsRow">
-    <button id="paceBtn" hidden title="Spread the points over a set time with comfortable speed and turns">Auto-pace</button>
+    <button id="paceBtn" hidden title="Spread the chapters over a set time with comfortable speed and turns">Auto-pace</button>
     <button id="speedBtn" hidden title="Graphs of speed, look direction and height along the path">Graphs</button>
     <button id="eraseBtn" hidden title="Click stray splats to mark them for removal (K)">Erase</button>
     <button id="colBtn" hidden title="Draw collision walls so visitors can't walk through them (B)">Walls</button>
-    <button id="ctBtn" hidden title="Try colors live">Colors</button>
+    <button id="ctBtn" hidden title="Try colors and UI transparency live">UI Settings</button>
     <button id="editBtn" hidden title="Edit (M)">Edit</button>
-    <button id="prevBtn" hidden title="See what visitors will see">Preview</button>
     <button id="modeBtn" title="Switch between tour and free roam (T)">Explore freely</button>
-    <button id="ptsBtn" hidden title="List of points (L)">Points</button>
+    <button id="ptsBtn" hidden title="List of chapters (L)">Chapters</button>
+    <button id="prevBtn" hidden title="See what visitors will see">Preview</button>
   </div>
   <div id="colPanel" hidden>
     <b>Collision walls</b> · <span id="colCount"></span>
@@ -415,7 +482,11 @@
     <label><input type="checkbox" id="colAuto"> Also auto-detect walls from the scan</label>
   </div>
   <div id="ctPanel" hidden>
-    <b>Color tester</b> <small style="opacity:.6">· changes show instantly</small>
+    <b>UI Settings</b> <small style="opacity:.6">· changes show instantly</small>
+    <div class="cr" id="ctTrans"><span>UI transparency<small>--ui-a · <output id="ctTv">25%</output></small></span><input type="range" id="ctT" min="0" max="100" step="5" value="25"></div>
+    <div class="cr" id="ctBlur"><span>Frost blur<small>--ui-blur · <output id="ctBv">4px</output></small></span><input type="range" id="ctB" min="0" max="40" step="1" value="4"></div>
+    <div class="cr" id="ctSat"><span>Frost saturation<small>--ui-sat · <output id="ctSv">50%</output></small></span><input type="range" id="ctS" min="50" max="250" step="10" value="50"></div>
+    <div class="cr" id="ctAct"><span>Active style<small>Preview, Edit, Chapters…</small></span><select id="ctA"><option value="fill">Fill</option><option value="outline">Outline</option><option value="dot">Dot</option><option value="underline">Underline</option><option value="glow">Glow ring</option></select></div>
     <div id="ctRows"></div>
     <div class="cb"><button id="ctCopy">Copy values</button><button id="ctReset">Reset</button></div>
     <pre id="ctOut"></pre>
@@ -431,8 +502,8 @@
 
   <div id="ui">
     <button id="playBtn" title="Play / pause">▶</button>
-    <div id="track"><div id="speedPanel" hidden><div class="spHead"><div class="spTabs"><button id="gtSpeed" class="on">Speed</button><button id="gtLook">Look</button><button id="gtHeight">Height</button></div><span id="speedTotal"></span><span class="spHelp" id="speedHelp">dots: up / down = speed, sideways = move in time, double-click = type a value, F9 = easy ease (select several, hold Alt / ⌘ to spread them out) · click one to show its handles · handles: sideways = influence, up / down = speed, Alt / ⌘ = one side · drag the curve between points to speed up / slow down that stretch · double-click to reset · drag empty space to select several points (Shift = add)</span><button id="speedReset" title="Put every point speed and handle back to automatic">Reset all</button><button id="speedX" title="Close">✕</button></div><canvas id="speedCv"></canvas></div><div id="marks"></div><input id="slider" type="range" min="0" max="1000" value="0" aria-label="Position along the tour"></div>
-    <span id="clock"></span>
+    <div id="track"><div id="speedPanel" hidden><div class="spHead"><div class="spTabs"><button id="gtSpeed" class="on">Speed</button><button id="gtLook">Look</button><button id="gtHeight">Height</button></div><span id="speedTotal"></span><span class="spHelp" id="speedHelp">dots: up / down = speed, sideways = move in time, double-click = type a value, F9 = easy ease (select several, hold Alt / ⌘ to spread them out) · click one to show its handles · handles: sideways = influence, up / down = speed, Alt / ⌘ = one side · drag the curve between chapters to speed up / slow down that stretch · double-click to reset · drag empty space to select several chapters (Shift = add)</span><button id="speedReset" title="Put every chapter speed and handle back to automatic">Reset all</button><button id="speedX" title="Close">✕</button></div><canvas id="speedCv"></canvas></div><div id="ruler"><div id="ticks"></div></div><div id="lane"></div><div id="playhead"><i></i></div><div id="marks"></div><input id="slider" type="range" min="0" max="1000" value="0" aria-label="Position along the tour"></div>
+    <span id="clock"><span id="clkNow"></span> / <span id="clkEnd" class="endEdit" title="Click to type the video length, like 1:45"></span></span>
     <button id="resetBtn" title="Restart (R)" aria-label="Restart"><span class="ic">↺</span><span class="lbl"> Restart</span></button>
   </div>
 
@@ -455,18 +526,18 @@
   </div>
 
   <div id="author" hidden>
-    <div class="head"><b>Author mode</b><span><span id="count">0 points</span> · <span id="modeLabel">free fly</span></span></div>
-    <div class="row"><span><kbd>P</kbd> or <kbd>Space</kbd> drop a point <small style="opacity:.6">(over the playbar: play / pause)</small></span><span><kbd>⌫</kbd> undo · <kbd>⇧⌫</kbd> clear</span></div>
+    <div class="head"><b>Author mode</b><span><span id="count">0 chapters</span> · <span id="modeLabel">free fly</span></span></div>
+    <div class="row"><span><kbd>P</kbd> drop a chapter <small style="opacity:.6">(<kbd>Space</kbd> over the playbar: play / pause)</small></span><span><kbd>⌫</kbd> undo · <kbd>⇧⌫</kbd> clear</span></div>
     <div class="row"><span><kbd>⇧P</kbd> play preview</span><span><kbd>T</kbd> fly / preview</span></div>
     <div class="row"><span><kbd>O</kbd> fix orientation</span><span><kbd>X</kbd> save path.json</span></div>
     <div class="row"><span><kbd>R</kbd> reset to start</span><span><kbd>G</kbd> ground lock</span></div>
     <div class="row"><span><kbd>Alt</kbd> / <kbd>⌘</kbd> + drag a curve handle: one side only</span><span></span></div>
     <div class="row"><span><kbd>K</kbd> erase stray splats</span><span><kbd>`</kbd> hide / show this panel</span></div>
     <div class="sep"></div>
-    <div class="row"><span>Edit (<kbd>M</kbd>): drag a point to move it</span><span><kbd>⇧</kbd> keeps height</span></div>
-    <div class="row"><span>Double-click the line</span><span>adds a point</span></div>
-    <div class="row"><span>Purple ◆ on a selected point</span><span>drag to bend the path</span></div>
-    <div class="row"><span><kbd>[</kbd> <kbd>]</kbd> step through points</span><span><kbd>V</kbd> view from it</span></div>
+    <div class="row"><span>Edit (<kbd>M</kbd>): drag a chapter to move it</span><span><kbd>⇧</kbd> keeps height</span></div>
+    <div class="row"><span>Double-click the line</span><span>adds a chapter</span></div>
+    <div class="row"><span>Purple ◆ on a selected chapter</span><span>drag to bend the path</span></div>
+    <div class="row"><span><kbd>[</kbd> <kbd>]</kbd> step through chapters</span><span><kbd>V</kbd> view from it</span></div>
     <div class="row"><span><kbd>Ctrl</kbd>+<kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd> copy / cut / paste</span><span>pastes at the camera</span></div>
     <div class="row"><span><kbd>U</kbd> set it to this view</span><span><kbd>Esc</kbd> deselect</span></div>
   </div>
@@ -477,16 +548,15 @@
   <div id="coords" hidden></div>
   <div id="brushCur"></div>
   <div id="erasePanel" hidden>
-    <div class="eHead"><b>Select and delete</b><span id="eraseCount">0 selected · 0 deleted</span></div>
+    <div class="eHead"><b>Select and delete</b><span id="eraseCount">0 points selected</span></div>
     <div class="eRow" id="eraseHelp"></div>
-    <div class="eSec"><span class="eLab">Tool</span><div class="eCtl"><span class="seg" id="eraseTool"><button data-t="brush" class="on" title="Paint over splats (B)">Brush (B)</button><button data-t="box" title="A cube that selects everything inside it (N)">Box (N)</button></span></div></div>
+    <div class="eSec"><span class="eLab">Tool</span><div class="eCtl"><span class="seg" id="eraseTool"><button data-t="brush" class="on" title="Paint over splats (B)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.6 2.4a1.5 1.5 0 0 0-2.1 0L6.6 7.3l2.1 2.1 4.9-4.9a1.5 1.5 0 0 0 0-2.1z"/><path d="M6.2 8.2C4.4 8 3 9.2 3 10.8c0 .9-.5 1.6-1.2 2 .6.5 1.4.7 2.2.7 1.8 0 3-1.2 3-2.8"/></svg><span>Brush (B)</span></button><button data-t="box" title="A cube that selects everything inside it (N)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8l5.4 2.9v6.6L8 14.2l-5.4-2.9V4.7z"/><path d="M2.6 4.7L8 7.6l5.4-2.9M8 7.6v6.6"/></svg><span>Box (N)</span></button><button data-t="sphere" title="A sphere that selects everything inside it"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><ellipse cx="8" cy="8" rx="6.2" ry="2.4"/><path d="M8 1.8c1.8 1.7 2.8 3.8 2.8 6.2S9.8 12.5 8 14.2M8 1.8C6.2 3.5 5.2 5.6 5.2 8s1 4.5 2.8 6.2"/></svg><span>Sphere</span></button></span></div></div>
     <div class="eSec" id="secBrush"><span class="eLab">Brush</span><div class="eCtl">
       <span class="seg" id="eraseMode"><button data-m="add" class="on" title="Add to the selection (X switches, Ctrl flips while held)">Select</button><button data-m="rem" title="Take splats out of the selection (X)">Deselect</button></span>
       <label class="eSl"><input type="range" id="eraseR" min="8" max="200" step="1" value="40"><span id="eraseRv">40 px</span></label><small>[ ] resizes</small>
     </div></div>
     <div class="eSec" id="secBox" hidden><span class="eLab">Box</span><div class="eCtl">
-      <span class="seg" id="boxMode"><button data-m="move" class="on" title="Arrows and the white dot move the cube (1)">↔ Move (1)</button><button data-m="size" title="Yellow dots stretch the cube (2)">⤢ Resize (2)</button></span>
-      <small id="boxHint" class="wide"></small>
+      <span class="seg" id="boxMode"><button data-m="move" class="on" title="Arrows and the white dot move the cube (1)">↔ Move (1)</button><button data-m="size" title="Yellow dots stretch the cube (2)">⤢ Resize (2)</button></span><span id="boxInfo" class="info" title="" tabindex="0" aria-label="How the move and resize handles work"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v3.6"/><circle cx="8" cy="5.1" r=".5" fill="currentColor"/></svg></span>
       <div class="dims"><span class="dl">Position</span><label>X <input type="number" id="boxX" step="0.05" value="0.00"></label><label>Y <input type="number" id="boxY" step="0.05" value="0.00"></label><label>Z <input type="number" id="boxZ" step="0.05" value="0.00"></label></div>
       <div class="dims"><span class="dl">Size</span><label>W <input type="number" id="boxW" min="0.05" max="60" step="0.05" value="1.00"></label><label>H <input type="number" id="boxH" min="0.05" max="60" step="0.05" value="1.00"></label><label>D <input type="number" id="boxD" min="0.05" max="60" step="0.05" value="1.00"></label></div>
       <label class="eSl"><span class="dl">Turn</span><input type="range" id="boxYaw" min="-180" max="180" step="1" value="0"><span id="boxYawV">0°</span></label>
@@ -499,14 +569,13 @@
     <div class="eSec"><span class="eLab">Delete</span><div class="eCtl">
       <button id="eraseDelete" class="danger" title="Delete or Backspace" disabled>Delete selected</button><button id="eraseNone" title="Esc">Select none</button>
     </div></div>
-    <div class="eSec"><span class="eLab">History</span><div class="eCtl">
-      <button id="eraseUndo" title="Ctrl+Z">Undo</button><button id="eraseRedo" title="Ctrl+Y or Ctrl+Shift+Z">Redo</button><button id="eraseClear" title="Put every deleted spot back">Restore all</button>
-    </div></div>
-    <div class="eSec"><span class="eLab">File</span><div class="eCtl"><button id="eraseSave">Save now</button><button id="eraseDone">Done (K)</button></div></div>
+    <div class="eSec"><span class="eLab">File</span><div class="eCtl"><button id="eraseSave" title="Changes save by themselves; this saves right now">Save now</button><button id="eraseName" title="Give the current version a name so you can come back to it">Name version</button><button id="eraseClear" title="Put every deleted spot back">Restore all</button><select id="eraseBackups" title="Go back to an earlier save"><option>Earlier saves...</option></select><button id="eraseDone">Done (K)</button></div>
+    <div class="eRow" id="eraseNameRow" style="margin-top:0" hidden><input id="eraseNameIn" type="text" maxlength="80" placeholder="Name, e.g. Courtyard cleaned" autocomplete="off"><button id="eraseNameGo" class="primary">Save name</button></div>
+    </div>
     <div class="eRow" id="eraseMsg"></div>
   </div>
   <div id="pip" hidden><div class="pipLabel"><span class="pipTitle"></span><button id="pipHide" title="Hide preview" aria-label="Hide preview">–</button></div><div class="pipGrip" title="Drag to resize"></div></div>
-  <button id="pipChip" hidden title="Show the camera preview">Show preview</button>
+  <button id="pipChip" hidden title="Show the camera preview"><svg viewBox="0 0 20 16" width="16" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h2.6l1.2-2h7.4l1.2 2h2.6a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><circle cx="10" cy="8.7" r="3"/></svg><span>Show preview</span></button>
   <div id="flash"></div>
 
   <div id="loader"><div id="pct">0%</div><div class="track"><div id="bar"></div></div></div>
@@ -520,15 +589,13 @@
   </script>
   <script type="module" src="./main.js"></script>
 <script>
-/* Color tester: open with the Colors button (shows in ?author, or add ?colors to any address). Picks are kept in this browser only. */
+/* UI Settings (colors + UI transparency): open with the UI Settings button (shows in ?author, or add ?colors to any address). Picks are kept in this browser only. */
 (() => {
   const q = new URLSearchParams(location.search);
   if (!q.has("author") && !q.has("colors")) return;
   const VARS = [
     ["--ch-now", "Active chapter dot, selected buttons & tabs", "#ffc35c"],
-    ["--ch", "Other chapter dots", "#adadad"],
-    ["--first", "First point", "#5ee08a"],
-    ["--last", "Last point", "#ff4a4a"],
+    ["--ch", "Other chapter dots", "#ededed"],
     ["--fg", "Text", "#f3efe8"],
     ["--dim", "Dim text", "#b9b3a8"],
     ["--on-accent", "Text on selected dots & buttons", "#111111"],
@@ -538,8 +605,11 @@
   try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch {}
   const get = (v, d) => saved[v] || d;
   const norm = (s) => { s = String(s).trim().replace(/^#?/, "#"); if (/^#[0-9a-f]{3}$/i.test(s)) s = "#" + [...s.slice(1)].map((c) => c + c).join(""); return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : null; };
-  const apply = () => { VARS.forEach(([v, , d]) => root.style.setProperty(v, get(v, d))); out(); };
-  const out = () => { $("ctOut").textContent = VARS.map(([v, , d]) => v + ":" + get(v, d) + ";").join(" "); };
+  const B = () => (saved["--ui-b"] == null ? 4 : +saved["--ui-b"]);
+  const S = () => (saved["--ui-s"] == null ? 50 : +saved["--ui-s"]);
+  const T = () => (saved["--ui-t"] == null ? 25 : +saved["--ui-t"]);
+  const apply = () => { VARS.forEach(([v, , d]) => root.style.setProperty(v, get(v, d))); root.style.setProperty("--ui-a", String(+(1 - T() / 100).toFixed(2))); root.style.setProperty("--ui-blur", B() + "px"); root.style.setProperty("--ui-sat", S() + "%"); document.body.dataset.act = saved["--ui-act"] || "fill"; out(); };
+  const out = () => { $("ctOut").textContent = VARS.map(([v, , d]) => v + ":" + get(v, d) + ";").join(" ") + " --ui-a:" + +(1 - T() / 100).toFixed(2) + "; --ui-blur:" + B() + "px; --ui-sat:" + S() + "%;"; };
   const $ = (id) => document.getElementById(id);
   const rows = $("ctRows");
   VARS.forEach(([v, label, d]) => {
@@ -559,11 +629,25 @@
     r.dataset.v = v;
     rows.appendChild(r);
   });
+  const ct = $("ctT"), ctv = $("ctTv");
+  ct.value = T(); ctv.textContent = T() + "%";
+  ct.addEventListener("input", () => { saved["--ui-t"] = +ct.value; ctv.textContent = ct.value + "%"; try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} apply(); });
+  ct.addEventListener("keydown", (e) => e.stopPropagation());
+  const cb = $("ctB"), cbv = $("ctBv"), cs = $("ctS"), csv = $("ctSv");
+  cb.value = B(); cbv.textContent = B() + "px"; cs.value = S(); csv.textContent = S() + "%";
+  cb.addEventListener("input", () => { saved["--ui-b"] = +cb.value; cbv.textContent = cb.value + "px"; try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} apply(); });
+  cs.addEventListener("input", () => { saved["--ui-s"] = +cs.value; csv.textContent = cs.value + "%"; try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} apply(); });
+  cb.addEventListener("keydown", (e) => e.stopPropagation()); cs.addEventListener("keydown", (e) => e.stopPropagation());
+  const ca = $("ctA");
+  ca.value = saved["--ui-act"] || "fill";
+  ca.addEventListener("change", () => { saved["--ui-act"] = ca.value; try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} apply(); ca.blur(); });
+  ca.addEventListener("keydown", (e) => e.stopPropagation());
   $("ctBtn").hidden = false;
   $("ctBtn").addEventListener("click", () => { $("ctPanel").hidden = !$("ctPanel").hidden; $("ctBtn").classList.toggle("on", !$("ctPanel").hidden); });
   $("ctReset").addEventListener("click", () => {
     saved = {}; try { localStorage.removeItem(KEY); } catch {}
     rows.querySelectorAll(".cr").forEach((r) => { const [v, , d] = VARS.find((x) => x[0] === r.dataset.v); const [cp, tx] = r.querySelectorAll("input"); cp.value = tx.value = d; });
+    ct.value = 25; ctv.textContent = "25%"; cb.value = 4; cbv.textContent = "4px"; cs.value = 50; csv.textContent = "50%"; ca.value = "fill";
     apply();
   });
   $("ctCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("ctOut").textContent); $("ctCopy").textContent = "Copied"; setTimeout(() => ($("ctCopy").textContent = "Copy values"), 1200); } catch { $("ctCopy").textContent = "Select the text below"; } });

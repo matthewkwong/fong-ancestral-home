@@ -11,6 +11,7 @@ const types = {
   ".json": "application/json", ".css": "text/css", ".wasm": "application/wasm", ".webp": "image/webp",
   ".png": "image/png", ".jpg": "image/jpeg", ".sog": "application/octet-stream", ".spz": "application/octet-stream",
   ".ply": "application/octet-stream",
+  ".woff2": "font/woff2",
 };
 
 import { bakeFile } from "./bake.mjs";
@@ -50,11 +51,50 @@ http.createServer((req, res) => {
     req.on("end", () => {
       try {
         const data = JSON.parse(body);
-        fs.writeFileSync(path.join(root, "erase.json"), JSON.stringify(data, null, 2));
+        // keep the previous erase.json as a dated backup (last 60) so a bad save can be undone from the panel
+        const cur = path.join(root, "erase.json"), bdir = path.join(root, "erase-backups");
+        if (fs.existsSync(cur)) {
+          const old = fs.readFileSync(cur, "utf8");
+          if (old !== JSON.stringify(data, null, 2)) {
+            fs.mkdirSync(bdir, { recursive: true });
+            fs.writeFileSync(path.join(bdir, "erase-" + new Date().toISOString().replace(/[:.]/g, "-") + ".json"), old);
+            const all = fs.readdirSync(bdir).filter((n) => n.startsWith("erase-") && n.endsWith(".json")).sort(); // named versions ("named-...") are never deleted
+            for (const n of all.slice(0, Math.max(0, all.length - 60))) fs.unlinkSync(path.join(bdir, n));
+          }
+        }
+        fs.writeFileSync(cur, JSON.stringify(data, null, 2));
         res.writeHead(200).end("ok");
         queueBake(data);
       } catch { res.writeHead(400).end("bad json"); }
     });
+    return;
+  }
+  // author tool: give the saved version a name. A copy of erase.json with the name inside is kept as named-*.json and is never pruned.
+  if (req.method === "POST" && url.pathname === "/__erase-name") {
+    let body = "";
+    req.on("data", (c) => { body += c; if (body.length > 1e4) req.destroy(); });
+    req.on("end", () => {
+      try {
+        const { name } = JSON.parse(body), label = String(name || "").trim().slice(0, 80);
+        if (!label) throw new Error("no name");
+        const cur = JSON.parse(fs.readFileSync(path.join(root, "erase.json"), "utf8"));
+        const bdir = path.join(root, "erase-backups"); fs.mkdirSync(bdir, { recursive: true });
+        const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "version";
+        fs.writeFileSync(path.join(bdir, "named-" + new Date().toISOString().replace(/[:.]/g, "-") + "-" + slug + ".json"), JSON.stringify({ ...cur, label }, null, 2));
+        res.writeHead(200).end("ok");
+      } catch { res.writeHead(400).end("bad request"); }
+    });
+    return;
+  }
+  if (req.method === "GET" && url.pathname === "/__erase-backups") {
+    const bdir = path.join(root, "erase-backups"); let list = [];
+    try {
+      list = fs.readdirSync(bdir).filter((n) => n.endsWith(".json")).sort().reverse().map((name) => {
+        let count = 0, label = ""; try { const j = JSON.parse(fs.readFileSync(path.join(bdir, name), "utf8")); count = (j.spheres || []).length; label = String(j.label || ""); } catch {}
+        return { name, count, label, time: fs.statSync(path.join(bdir, name)).mtimeMs };
+      }).sort((a, b) => b.time - a.time);
+    } catch {}
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(list));
     return;
   }
   if (req.method === "GET" && url.pathname === "/__bake-status") {
