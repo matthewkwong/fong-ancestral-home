@@ -132,7 +132,7 @@ function stepHistory(dir) {
   rebuildPath();
   if (orientChanged) buildFloor();
   if (!curve && mode === "tour") setMode("free");
-  hudFlash((dir < 0 ? "Undo" : "Redo") + " · " + st.w.length + " point" + (st.w.length === 1 ? "" : "s"));
+  hudFlash((dir < 0 ? "Undo" : "Redo") + " · " + st.w.length + " chapter" + (st.w.length === 1 ? "" : "s"));
 }
 if (AUTHOR) record();
 
@@ -561,13 +561,13 @@ function setEditing(on) {
   editing = !!on;
   const b = $("editBtn");
   if (b) {
-    b.textContent = editing ? "Done editing" : "Edit";
+    b.textContent = "Edit"; // stays "Edit"; the gold active state shows it is on
     b.classList.toggle("on", editing);
   }
   document.body.classList.toggle("editing", editing);
+  if (AUTHOR) { renderRuler(); renderLane(); }
   if (editing && AUTHOR && !preview && mode === "tour") setMode("free", false, true); // points can only be moved while flying freely
   if (!editing) { selectPoint(-1); gSel.clear(); }
-  hudFlash(editing ? "Edit mode · drag points to move them · double-click the line to add one" : "Edit mode off");
 }
 let selected = -1; // index of the selected waypoint (author mode)
 
@@ -586,7 +586,7 @@ function makeLabel(text, color) {
   const c = document.createElement("canvas");
   c.width = c.height = 96;
   const x = c.getContext("2d");
-  x.font = "700 60px system-ui, sans-serif";
+  x.font = "700 60px Geist, system-ui, sans-serif";
   x.textAlign = "center";
   x.textBaseline = "middle";
   x.lineWidth = 10;
@@ -657,7 +657,7 @@ function makeBall(num, colorHex, sel) {
     x.strokeStyle = "#fff";
     x.stroke();
   }
-  x.font = "800 " + (num > 9 ? 52 : 64) + "px system-ui, sans-serif";
+  x.font = "800 " + (num > 9 ? 52 : 64) + "px Geist, system-ui, sans-serif";
   x.textAlign = "center";
   x.textBaseline = "middle";
   x.fillStyle = "#111";
@@ -668,6 +668,7 @@ function makeBall(num, colorHex, sel) {
   return sp;
 }
 
+let endEditing = false, tlU = 0; // edit-mode timeline: typing the end time, and where the playhead sits
 const fmtT = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 // Jump the tour straight to a point on the timeline: no easing, no leftover look-around, so the view is the
 // same one the editor shows for that point.
@@ -682,6 +683,7 @@ function snapTour(u) {
 function jumpTo(i) {
   const wps = pathData.waypoints;
   if (!wps[i]) return;
+  if (AUTHOR && wpT[i] != null) setPlayhead(wpT[i]);
   selectPoint(i);
   if (mode === "tour" && wpT[i] != null) {
     snapTour(wpT[i]);
@@ -897,6 +899,121 @@ function renderChapters() {
   buildVtl();
 }
 
+/* ---- Edit-mode timeline: ruler with time ticks, lane of the stretches between chapters, playhead, and a typeable end time ---- */
+const tlLeft = (u) => "calc(8px + (100% - 16px) * " + u + ")";
+function setClock(now, end) {
+  $("clkNow").textContent = now;
+  if (!endEditing) $("clkEnd").textContent = fmtT(end);
+}
+function setPlayhead(u) {
+  tlU = u;
+  $("playhead").style.left = tlLeft(clamp(u, 0, 1));
+}
+function renderRuler() {
+  if (!AUTHOR) return;
+  const box = $("ticks"), w = Math.max($("track").clientWidth - 16, 1), dur = Math.max(pathData.duration, 1);
+  box.innerHTML = "";
+  if (!curve) return;
+  const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+  const step = steps.find((s) => (s / dur) * w >= 70) || 600;
+  const minor = step / (step >= 10 ? 5 : step >= 2 ? 2 : 1);
+  const frag = document.createDocumentFragment();
+  for (let t = 0; t <= dur + 1e-6; t += minor) {
+    const sp = document.createElement("span");
+    const major = Math.abs(t / step - Math.round(t / step)) < 1e-6;
+    sp.className = major ? "" : "mn";
+    sp.style.left = tlLeft(t / dur);
+    if (major) sp.textContent = fmtT(t);
+    frag.appendChild(sp);
+  }
+  box.appendChild(frag);
+}
+function renderLane() { if (AUTHOR) setPlayhead(tlU); } // the lane is just a scrub area under the markers
+// move the playhead to u (0..1): in the tour it scrubs the tour, while flying it puts the camera where the route is at that time
+function scrubTo(u) {
+  if (!curve) return;
+  u = clamp(u, 0, 1);
+  if (mode === "tour") { tourTarget = u; playing = false; $("playBtn").textContent = "▶"; }
+  else { snapTour(u); syncYawPitchFromCamera(); vel.set(0, 0, 0); }
+  setPlayhead(u);
+}
+function parseTime(s) {
+  s = String(s).trim();
+  if (!/^\d*\.?\d*(:\d*\.?\d*)?$/.test(s) || !/\d/.test(s)) return null;
+  const p = s.split(":");
+  const v = p.length === 2 ? (Number(p[0]) || 0) * 60 + (Number(p[1]) || 0) : Number(p[0]);
+  return Number.isFinite(v) ? v : null;
+}
+// new video length: the last chapter moves to it, middle chapters keep their own seconds (squeezed only if they no longer fit)
+function setEndTime(d) {
+  const wps = pathData.waypoints, n = wps.length, dur = pathData.duration, GAP = 0.5;
+  if (!curve || n < 2) return hudFlash("Add at least 2 chapters first");
+  d = +clamp(d, Math.max(2, GAP * (n - 1)), 3600).toFixed(1);
+  const S0 = wpT.map((x) => x * dur);
+  pathData.duration = d;
+  for (let j = 1; j < n - 1; j++) wps[j].t = +(Math.min(S0[j], d - GAP * (n - 1 - j)) / d).toFixed(4);
+  save();
+  rebuildPath();
+  hudFlash("Video length " + fmtT(d));
+}
+function startEndEdit(host) {
+  if (endEditing || !curve || !editing) return;
+  endEditing = true;
+  const inp = document.createElement("input");
+  inp.type = "text"; inp.inputMode = "decimal"; inp.className = "tIn"; inp.maxLength = 6;
+  const orig = fmtT(pathData.duration);
+  inp.value = orig; inp.placeholder = "m:ss";
+  host.textContent = "";
+  host.appendChild(inp);
+  inp.focus(); inp.select();
+  let done = false;
+  const finish = (commit) => {
+    if (done) return;
+    done = true;
+    endEditing = false;
+    const same = inp.value.trim() === orig; // untouched: leave the exact length alone
+    const v = commit && !same ? parseTime(inp.value) : null;
+    inp.remove();
+    if (commit && !same && v == null && inp.value.trim()) hudFlash("Type a time like 1:45");
+    if (v != null) setEndTime(v);
+    $("clkEnd").textContent = fmtT(pathData.duration);
+  };
+  inp.addEventListener("input", () => { inp.value = inp.value.replace(/[^0-9:]/g, ""); }); // digits and a colon only
+  inp.addEventListener("beforeinput", (e) => { if (e.data && /[^0-9:]/.test(e.data)) e.preventDefault(); });
+  inp.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+  });
+  inp.addEventListener("keyup", (e) => e.stopPropagation());
+  inp.addEventListener("blur", () => finish(true));
+  inp.addEventListener("click", (e) => e.stopPropagation());
+  inp.addEventListener("pointerdown", (e) => e.stopPropagation());
+}
+if (AUTHOR) {
+  for (const id of ["clkEnd"]) $(id).addEventListener("click", (e) => { if (!e.target.closest(".tIn")) startEndEdit($(id)); });
+  // drag along the ruler or the lane to scrub, like an AE time ruler
+  for (const id of ["ruler", "lane"]) {
+    const el = $(id);
+    const u = (x) => { const r = $("track").getBoundingClientRect(); return (x - r.left - 8) / Math.max(r.width - 16, 1); };
+    let down = false;
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      down = true;
+      try { el.setPointerCapture(e.pointerId); } catch {}
+      scrubTo(u(e.clientX));
+    });
+    el.addEventListener("pointermove", (e) => { if (down) scrubTo(u(e.clientX)); });
+    const up = () => { down = false; };
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
+  window.addEventListener("resize", () => renderRuler());
+  if (window.ResizeObserver) new ResizeObserver(() => renderRuler()).observe($("track"));
+}
+
+let lastRowClick = { i: -1, t: 0 };
 function renderTimeline() {
   if (!AUTHOR || preview) return renderChapters();
   const wps = pathData.waypoints,
@@ -904,8 +1021,10 @@ function renderTimeline() {
     dur = pathData.duration;
   const marks = $("marks");
   marks.innerHTML = "";
+  renderLane();
+  renderRuler();
   const list = $("pts");
-  list.innerHTML = n ? "" : '<div class="empty">No points yet. Fly somewhere and press Space.</div>';
+  list.innerHTML = n ? "" : '<div class="empty">No chapters yet. Fly somewhere and press P.</div>';
   wps.forEach((_, i) => {
     const u = wpT[i] ?? (n > 1 ? i / (n - 1) : 0);
     const cls = (i === 0 ? " first" : "") + (i === n - 1 && n > 1 ? " last" : "") + (i === selected ? " sel" : "");
@@ -914,7 +1033,7 @@ function renderTimeline() {
       mk.className = "mk" + cls;
       mk.style.left = "calc(8px + (100% - 16px) * " + u + ")";
       mk.innerHTML = "<i>" + (i + 1) + "</i>" + fmtT(u * dur);
-      mk.title = "Point " + (i + 1) + (wps[i].name ? " · " + wps[i].name : "") + " · " + fmtT(u * dur);
+      mk.title = "Chapter " + (i + 1) + (wps[i].name ? " · " + wps[i].name : "") + " · " + fmtT(u * dur);
       const movable = i > 0; // the first point is pinned to 0:00; the last one sets the video length
       if (movable) {
         mk.style.cursor = "ew-resize";
@@ -947,7 +1066,7 @@ function renderTimeline() {
           el.style.left = "calc(8px + (100% - 16px) * " + S[j] / newDur + ")";
           el.lastChild.textContent = fmtT(S[j]);
         });
-        $("clock").textContent = "length " + fmtT(newDur);
+        setClock(fmtT(S[i]), newDur); setPlayhead(S[i] / newDur);
       });
       mk.addEventListener("pointerup", () => {
         if (!dragging) return;
@@ -958,7 +1077,7 @@ function renderTimeline() {
           for (let j = 1; j < n - 1; j++) wps[j].t = +(S[j] / d).toFixed(4);
           save();
           rebuildPath();
-          hudFlash("Point " + (i + 1) + " at " + fmtT(S[i]) + " · video length " + fmtT(d));
+          hudFlash("Chapter " + (i + 1) + " at " + fmtT(S[i]) + " · video length " + fmtT(d));
         } else jumpTo(i);
       });
       mk.addEventListener("dblclick", () => {
@@ -966,18 +1085,19 @@ function renderTimeline() {
         delete wps[i].t;
         save();
         rebuildPath();
-        hudFlash("Point " + (i + 1) + " timing reset");
+        hudFlash("Chapter " + (i + 1) + " timing reset");
       });
       marks.appendChild(mk);
     }
     const row = document.createElement("div");
     row.className = "pt" + cls;
-    const dflt = i === 0 ? "Start" : i === n - 1 ? "End" : "Point";
+    const dflt = i === 0 ? "Start" : i === n - 1 ? "End" : "Chapter";
     const nm = wps[i].name;
-    row.innerHTML = "<b>" + (i + 1) + "</b><span class=\"nm" + (nm ? "" : " dflt") + "\"></span><em>" + (curve ? fmtT(u * dur) : "–") + "</em><button class=\"ren\" title=\"Rename\">Rename</button>";
+    row.innerHTML = "<b>" + (i + 1) + "</b><span class=\"nm" + (nm ? "" : " dflt") + "\"></span><em>" + (curve ? fmtT(u * dur) : "–") + "</em><button class=\"ren\" title=\"Rename\" aria-label=\"Rename chapter\"><svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M11.2 2.3a1.6 1.6 0 0 1 2.3 2.3L5.4 12.7 2 14l1.3-3.4z\"/><path d=\"M10 3.5l2.5 2.5\"/></svg></button>";
     row.querySelector(".nm").textContent = nm || dflt;
     const startRename = () => {
       const span = row.querySelector(".nm");
+      if (!span || !AUTHOR) return;
       const inp = document.createElement("input");
       inp.type = "text";
       inp.value = nm || "";
@@ -1011,11 +1131,19 @@ function renderTimeline() {
       e.stopPropagation();
       startRename();
     });
-    row.querySelector(".nm").addEventListener("dblclick", (e) => {
-      e.stopPropagation();
-      startRename();
+    row._rename = startRename;
+    // Double-click anywhere on a chapter row to rename it. Counted by hand because the first click jumps and redraws the list, which would swallow a normal dblclick.
+    row.addEventListener("click", () => {
+      const now = performance.now();
+      if (AUTHOR && lastRowClick.i === i && now - lastRowClick.t < 400) {
+        lastRowClick = { i: -1, t: 0 };
+        const r = list.children[i];
+        (r && r._rename ? r._rename : startRename)();
+        return;
+      }
+      lastRowClick = { i, t: now };
+      jumpTo(i);
     });
-    row.addEventListener("click", () => jumpTo(i));
     list.appendChild(row);
   });
 }
@@ -1188,7 +1316,7 @@ function rebuildPath() {
     }
     wps.forEach((w, i) => {
       const sel = i === selected;
-      const color = sel ? 0x5cc8ff : i === 0 ? 0x6ee7a8 : i === wps.length - 1 ? 0xff4a4a : 0xffb454;
+      const color = sel ? 0x5cc8ff : 0xffb454; // every dot the same; only the selected one differs
       // the point itself: a numbered ball (one sprite, so the number can never drift off the ball)
       const m = makeBall(i + 1, color, sel);
       m.position.set(...w.p);
@@ -1466,13 +1594,13 @@ const _v3 = new THREE.Vector3();
 function selectPoint(i, msg) {
   selected = i;
   rebuildPath();
-  if (msg && i >= 0) hudFlash("Point " + (i + 1) + " selected · drag to move · V view · U update · ⌫ delete");
+  if (msg && i >= 0) hudFlash("Chapter " + (i + 1) + " selected · drag to move · V view · U update · ⌫ delete");
 }
 
 canvas.addEventListener("pointerdown", (e) => {
   drag = { type: e.pointerType, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, point: -1, look: -1, tan: null };
   if (AUTHOR && !preview && !editing && mode === "free" && e.button === 0 && pickWaypoint(e) >= 0) {
-    hudFlash("Turn on Edit (top right, or press M) to move points");
+    hudFlash("Turn on Edit (top right, or press M) to move chapters");
   }
   if (AUTHOR && !preview && editing && mode === "free" && e.button === 0) {
     const th = pickTangent(e);
@@ -1650,7 +1778,7 @@ canvas.addEventListener("dblclick", (e) => {
   selected = j + 1;
   save();
   rebuildPath();
-  hudFlash("Point added · drag it to shape the route");
+  hudFlash("Chapter added · drag it to shape the route");
 });
 
 canvas.addEventListener(
@@ -2011,17 +2139,12 @@ window.addEventListener("keydown", (e) => {
   }
   if (AUTHOR && preview && k === "escape") return setPreview(false);
   if (AUTHOR && !preview) {
-    // Space while the pointer is over the playbar = play / pause (instead of dropping a point)
-    if (k === " " && overBar && curve) {
+    // Space anywhere = play / pause the tour (from free fly it jumps into the tour first)
+    if (k === " ") {
       e.preventDefault();
+      if (!curve) return;
       if (mode !== "tour") setMode("tour", false, true);
       togglePlay();
-      return;
-    }
-    if (k === " " && mode === "free") {
-      e.preventDefault();
-      if (!editing) return hudFlash("Turn on Edit (M) to add points");
-      addWaypoint();
       return;
     }
     if (k === "backspace" || k === "delete") {
@@ -2050,7 +2173,7 @@ window.addEventListener("keydown", (e) => {
       w.q = camera.quaternion.toArray().map((v) => +v.toFixed(6));
       save();
       rebuildPath();
-      return hudFlash("Point " + (selected + 1) + " updated to this view");
+      return hudFlash("Chapter " + (selected + 1) + " updated to this view");
     }
     if ((k === "[" || k === "]") && pathData.waypoints.length) {
       const n = pathData.waypoints.length;
@@ -2065,9 +2188,9 @@ window.addEventListener("keydown", (e) => {
     }
     if (k === "t") return setMode(mode === "tour" ? "free" : "tour");
     if (k === "p" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-      // P drops a point, same as Space (only while flying; in preview mode there is nothing to add to)
+      // P drops a point (only while flying; in preview mode there is nothing to add to)
       e.preventDefault();
-      if (!editing) return hudFlash("Turn on Edit (M) to add points");
+      if (!editing) return hudFlash("Turn on Edit (M) to add chapters");
       if (mode === "tour") {
         // Works straight from the tour view: captures the camera as it is right now (including any look-around
         // from dragging) at the playhead, pauses, and clears the look offset since it is baked into the point.
@@ -2223,7 +2346,7 @@ $("vtl").querySelector(".vin").addEventListener("pointerleave", () => (overBar =
 }
 {
   // first movement in a mode folds the control hint into the "?" button
-  const hintOn = () => !AUTHOR || preview || eraseOn;
+  const hintOn = () => true; // author mode follows the same rules as the live site
   document.body.classList.add("moved-tour"); // tour mode starts with just the "?"; the hint text stays tucked behind it
   const moved = () => { if (hintOn()) document.body.classList.add("moved-" + mode); };
   const inUi = (t) => t && t.closest && t.closest("#vtl, #ui, #hint, #hintQ, #author, #colPanel, #pad, #vert");
@@ -2304,7 +2427,7 @@ function addWaypoint() {
     wp.t = +tourTarget.toFixed(4);
     wps.splice(between + 1, 0, wp);
     selected = between + 1;
-    hudFlash("Added as point " + (between + 2) + " · between " + (between + 1) + " and " + (between + 3));
+    hudFlash("Added as chapter " + (between + 2) + " · between " + (between + 1) + " and " + (between + 3));
   } else if (selected >= 0) {
     // a point is selected: slot the new one in right after it
     wps.splice(selected + 1, 0, wp);
@@ -2322,17 +2445,17 @@ let pointClip = null;
 function clipboardOp(k, inPlace) {
   const wps = pathData.waypoints;
   if (k === "c" || k === "x") {
-    if (selected < 0 || !wps[selected]) return hudFlash("Select a point first");
+    if (selected < 0 || !wps[selected]) return hudFlash("Select a chapter first");
     pointClip = JSON.parse(JSON.stringify(wps[selected]));
     delete pointClip.t;
     try { navigator.clipboard?.writeText(JSON.stringify(pointClip)); } catch {}
-    if (k === "c") return hudFlash("Copied point " + (selected + 1) + " · Ctrl+V to paste");
+    if (k === "c") return hudFlash("Copied chapter " + (selected + 1) + " · Ctrl+V to paste");
     wps.splice(selected, 1);
     selected = Math.min(selected, wps.length - 1);
     save();
     rebuildPath();
     if (!curve && mode === "tour") setMode("free");
-    return hudFlash("Cut point · Ctrl+V to paste");
+    return hudFlash("Cut chapter · Ctrl+V to paste");
   }
   if (!pointClip) return hudFlash("Nothing copied yet");
   const w = JSON.parse(JSON.stringify(pointClip));
@@ -2342,7 +2465,7 @@ function clipboardOp(k, inPlace) {
   selected = at;
   save();
   rebuildPath();
-  hudFlash("Pasted as point " + (at + 1) + (inPlace || mode !== "free" ? " (original spot)" : " (at the camera)"));
+  hudFlash("Pasted as chapter " + (at + 1) + (inPlace || mode !== "free" ? " (original spot)" : " (at the camera)"));
 }
 
 function viewFrom(i) {
@@ -2353,7 +2476,7 @@ function viewFrom(i) {
   camera.quaternion.set(...w.q);
   syncYawPitchFromCamera();
   vel.set(0, 0, 0);
-  hudFlash("Viewing from point " + (i + 1));
+  hudFlash("Viewing from chapter " + (i + 1));
 }
 
 function cycleOrientation() {
@@ -2393,9 +2516,32 @@ function downloadPath() {
 }
 
 let flashTimer = 0;
+// Keep the notice from ever sitting on top of other on-screen UI: start at the top edge and, if it would touch anything, drop it onto the next free line below.
+const FLASH_AVOID = ["ptsRow", "title", "hint", "hintQ", "author", "pts", "ctPanel", "colPanel", "pacePanel", "speedPanel", "erasePanel", "coords", "pip", "pipChip"];
+function placeFlash(el) {
+  const GAP = 8, w = el.offsetWidth, h = el.offsetHeight, left = (innerWidth - w) / 2, right = left + w;
+  const boxes = [];
+  for (const id of FLASH_AVOID) {
+    const o = document.getElementById(id);
+    if (!o || o.hidden) continue;
+    const cs = getComputedStyle(o);
+    if (cs.display === "none" || cs.visibility === "hidden" || +cs.opacity < 0.05) continue;
+    const r = o.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || r.right <= left - GAP || r.left >= right + GAP) continue; // not beside the notice's column
+    boxes.push(r);
+  }
+  boxes.sort((a, b) => a.top - b.top);
+  let top = 18;
+  for (let moved = true, n = 0; moved && n < 12; n++) {
+    moved = false;
+    for (const r of boxes) if (r.top < top + h + GAP && r.bottom > top - GAP) { top = r.bottom + GAP; moved = true; }
+  }
+  el.style.top = top + "px";
+}
 function hudFlash(msg) {
   const el = $("flash");
   el.textContent = msg;
+  placeFlash(el);
   el.classList.add("show");
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => el.classList.remove("show"), 2200);
@@ -2406,7 +2552,7 @@ function updateHud() {
   document.body.classList.toggle("has-path", !!curve);
   if (!AUTHOR) return;
   $("author").hidden = preview || helpHidden;
-  $("count").textContent = n + (n === 1 ? " point" : " points");
+  $("count").textContent = n + (n === 1 ? " chapter" : " chapters");
   $("modeLabel").textContent = mode === "tour" ? "previewing" : "free fly";
 }
 
@@ -2488,9 +2634,10 @@ function frame(now) {
     if (over !== tourOver) { tourOver = over; document.body.classList.toggle("ended", over); } // phones show Restart only once the tour is over
     if (document.activeElement !== $("slider")) $("slider").value = Math.round(tourTarget * 1000);
     $("slider").style.setProperty("--p", $("slider").value / 10 + "%");
-    if (AUTHOR) $("clock").textContent = fmtT(tourU * pathData.duration) + " / " + fmtT(pathData.duration);
+    if (AUTHOR) { setClock(fmtT(tourU * pathData.duration), pathData.duration); setPlayhead(tourU); }
   }
 
+  if (AUTHOR && mode !== "tour") setClock(fmtT(tlU * pathData.duration), pathData.duration); // flying: the clock shows the playhead time
   if (AUTHOR) {
     // hide the route decorations while previewing so they do not clutter the shot
     boxTick();
@@ -2530,22 +2677,25 @@ const eraseList = []; // deleted spots { p:[x,y,z] (world), r }
 const selList = [];   // the current selection, not deleted yet { p, r }
 if (AUTHOR) {
   const ej = await fetchJSON("./erase.json", null);
-  if (ej && Array.isArray(ej.spheres)) for (const e of ej.spheres) eraseList.push(e.t === "box" ? { t: "box", c: e.c.slice(), s: e.s.slice(), yaw: e.yaw || 0 } : { p: e.p.slice(), r: e.r });
+  if (ej && Array.isArray(ej.spheres)) for (const e of ej.spheres) eraseList.push(e.t === "box" || e.t === "sphere" ? { t: e.t, c: e.c.slice(), s: e.s.slice(), yaw: e.yaw || 0 } : { p: e.p.slice(), r: e.r });
 }
+let savedJson = JSON.stringify(eraseList); // what erase.json holds right now; anything different is an unsaved draft
+const eraseDirty = () => JSON.stringify(eraseList) !== savedJson;
 let eraseOn = false;
 let eraseEdit = null; // SplatEdit holding the deleted spots (transparent balls = live preview of the removal)
 let selEdit = null;   // SplatEdit holding the selection (balls that paint the splats inside yellow)
 const SEL_COLOR = new THREE.Color(1, 0.78, 0.1);
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
-function boxSdf(e, color, opacity) { // a cube (half sizes = the SDF scale), turned about the world up axis
-  const sdf = new SplatEditSdf({ type: SplatEditSdfType.BOX, color, opacity, radius: 0 });
+function boxSdf(e, color, opacity) { // a cube, or a sphere (an ellipsoid if you stretch it), with half sizes = the SDF scale, turned about the world up axis
+  const round = e.t === "sphere" || e.shape === "sphere";
+  const sdf = new SplatEditSdf({ type: round ? SplatEditSdfType.ELLIPSOID : SplatEditSdfType.BOX, color, opacity, radius: 0 });
   sdf.scale.set(e.s[0] / 2, e.s[1] / 2, e.s[2] / 2);
   sdf.position.copy(mesh.worldToLocal(new THREE.Vector3().fromArray(e.c)));
   sdf.quaternion.copy(mesh.quaternion).invert().multiply(new THREE.Quaternion().setFromAxisAngle(WORLD_UP, (e.yaw * Math.PI) / 180));
   return sdf;
 }
 function ballSdf(e, color, opacity) {
-  if (e.t === "box") return boxSdf(e, color, opacity);
+  if (e.t === "box" || e.t === "sphere") return boxSdf(e, color, opacity);
   const sdf = new SplatEditSdf({ type: SplatEditSdfType.SPHERE, color, opacity, radius: e.r });
   sdf.position.copy(mesh.worldToLocal(new THREE.Vector3().fromArray(e.p)));
   return sdf;
@@ -2557,11 +2707,55 @@ function eraseEnsureEdit() {
   selEdit = new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.SET_RGB, softEdge: 0, sdfSmooth: 0 }); // after the deleted spots, so deleted splats stay hidden
   mesh.add(selEdit);
 }
-const boxState = { on: false, c: [0, 0, 0], s: [1, 1, 1], yaw: 0 }; // the cube being placed (world coordinates, size in metres, turned about the up axis)
+const boxState = { on: false, shape: "box", c: [0, 0, 0], s: [1, 1, 1], yaw: 0 }; // the cube being placed (world coordinates, size in metres, turned about the up axis)
 let tool = "brush", boxNode = null, boxMode = "move"; // boxMode: what the handles do, "move" or "size"
+// How many splats ("points") sit inside the current selection. World positions are read once, then each count only looks at
+// splats inside the selection's bounding box, and skips ones already inside a deleted area.
+let _wpos = null, _cntTimer = 0;
+function splatWorldPositions() {
+  if (_wpos) return _wpos;
+  mesh.updateMatrixWorld(true);
+  const out = new Float32Array(mesh.numSplats * 3), v = new THREE.Vector3(), M = mesh.matrixWorld;
+  mesh.forEachSplat((i, c) => { v.copy(c).applyMatrix4(M); out[i * 3] = v.x; out[i * 3 + 1] = v.y; out[i * 3 + 2] = v.z; });
+  return (_wpos = out);
+}
+function shapeTester(e) { // -> (x,y,z) => inside this shape?, plus its world bounding box
+  if (e.t === "box" || e.t === "sphere") {
+    const q = new THREE.Quaternion().setFromAxisAngle(WORLD_UP, (e.yaw * Math.PI) / 180).invert(), v = new THREE.Vector3();
+    const h = [e.s[0] / 2, e.s[1] / 2, e.s[2] / 2], round = e.t === "sphere", R = Math.hypot(h[0], h[1], h[2]);
+    return { box: [e.c[0] - R, e.c[1] - R, e.c[2] - R, e.c[0] + R, e.c[1] + R, e.c[2] + R], test(x, y, z) {
+      v.set(x - e.c[0], y - e.c[1], z - e.c[2]).applyQuaternion(q);
+      const a = v.x / h[0], b = v.y / h[1], c = v.z / h[2];
+      return round ? a * a + b * b + c * c <= 1 : Math.abs(a) <= 1 && Math.abs(b) <= 1 && Math.abs(c) <= 1;
+    } };
+  }
+  const r2 = e.r * e.r;
+  return { box: [e.p[0] - e.r, e.p[1] - e.r, e.p[2] - e.r, e.p[0] + e.r, e.p[1] + e.r, e.p[2] + e.r], test(x, y, z) {
+    const dx = x - e.p[0], dy = y - e.p[1], dz = z - e.p[2]; return dx * dx + dy * dy + dz * dz <= r2;
+  } };
+}
+function countSelected() {
+  const el = $("eraseCount"), shapes = [...selList];
+  if (boxState.on) shapes.push({ t: boxState.shape === "sphere" ? "sphere" : "box", c: boxState.c, s: boxState.s, yaw: boxState.yaw });
+  if (!shapes.length) { el.textContent = "0 points selected"; return; }
+  const P = splatWorldPositions(), sel = shapes.map(shapeTester), gone = eraseList.map(shapeTester), N = P.length / 3;
+  let n = 0;
+  for (let i = 0; i < N; i++) {
+    const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
+    let hit = false;
+    for (const s of sel) { const b = s.box; if (x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5] && s.test(x, y, z)) { hit = true; break; } }
+    if (!hit) continue;
+    let dead = false;
+    for (const g of gone) { const b = g.box; if (x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5] && g.test(x, y, z)) { dead = true; break; } }
+    if (!dead) n++;
+  }
+  el.textContent = n.toLocaleString() + " point" + (n === 1 ? "" : "s") + " selected";
+}
 function updateCount() {
   const n = selList.length;
-  $("eraseCount").textContent = (n ? n + " spot" + (n === 1 ? "" : "s") : "") + (n && boxState.on ? " + " : "") + (boxState.on ? "box" : "") + (n || boxState.on ? " selected" : "0 selected") + " · " + eraseList.length + " deleted";
+  $("eraseCount").textContent = n || boxState.on ? "Counting…" : "0 points selected";
+  clearTimeout(_cntTimer); _cntTimer = setTimeout(countSelected, 140); // wait until you stop dragging
+  $("eraseClear").title = eraseList.length ? "Put every deleted spot back (" + eraseList.length + " deleted area" + (eraseList.length === 1 ? "" : "s") + " so far)" : "Put every deleted spot back";
   $("eraseDelete").disabled = !n && !boxState.on;
 }
 function drawBox() { // the cube's yellow preview: only this one node is replaced, so dragging it stays quick
@@ -2583,25 +2777,30 @@ function drawErase(initial = false) {
   for (const c of [...eraseEdit.children]) eraseEdit.remove(c);
   for (const e of eraseList) eraseEdit.add(ballSdf(e, new THREE.Color(1, 1, 1), 0));
   updateCount();
-  if (AUTHOR && !initial) scheduleEraseSave();
+  if (AUTHOR && !initial) draftChanged();
 }
+// Every change saves itself about a second later (erase.json, then the splat file). The server keeps a dated copy of each previous
+// version, so an accidental delete can be undone with Ctrl+Z, or later from "Earlier saves".
 let eraseTimer = 0;
-function scheduleEraseSave() {
+let loadBackups = () => {}; // filled in when the panel is wired up (it lives in a different block)
+function draftChanged() {
+  if (!eraseDirty()) { $("eraseMsg").textContent = ""; return; }
   $("eraseMsg").textContent = "Saving...";
   clearTimeout(eraseTimer);
   eraseTimer = setTimeout(saveErase, 900);
 }
+window.addEventListener("beforeunload", (e) => { if (AUTHOR && eraseDirty()) { e.preventDefault(); e.returnValue = ""; } }); // only in the second before a save lands
 const eraseRay = new THREE.Raycaster();
 // undo / redo: snapshots of the selection and the deleted list (Ctrl+Z / Ctrl+Y while the eraser is open)
 const eUndo = [], eRedo = [];
-const eraseSnap = () => ({ sel: selList.map((x) => ({ ...x })), del: eraseList.map((x) => ({ ...x })), box: boxState.on ? { c: boxState.c.slice(), s: boxState.s.slice(), yaw: boxState.yaw } : null });
+const eraseSnap = () => ({ sel: selList.map((x) => ({ ...x })), del: eraseList.map((x) => ({ ...x })), box: boxState.on ? { shape: boxState.shape, c: boxState.c.slice(), s: boxState.s.slice(), yaw: boxState.yaw } : null });
 function pushUndo() { eUndo.push(eraseSnap()); if (eUndo.length > 100) eUndo.shift(); eRedo.length = 0; }
 function restoreSnap(s) {
   const delChanged = JSON.stringify(s.del) !== JSON.stringify(eraseList);
   selList.length = 0; selList.push(...s.sel);
   eraseList.length = 0; eraseList.push(...s.del);
   boxState.on = !!s.box;
-  if (s.box) Object.assign(boxState, { c: s.box.c.slice(), s: s.box.s.slice(), yaw: s.box.yaw });
+  if (s.box) Object.assign(boxState, { shape: s.box.shape || "box", c: s.box.c.slice(), s: s.box.s.slice(), yaw: s.box.yaw });
   boxApply(); boxInputs();
   drawSel();
   if (delChanged) drawErase();
@@ -2617,13 +2816,13 @@ function deleteSelection() {
   pushUndo();
   const n = selList.length, hadBox = boxState.on;
   eraseList.push(...selList);
-  if (hadBox) eraseList.push({ t: "box", c: boxState.c.slice(), s: boxState.s.slice(), yaw: boxState.yaw });
+  if (hadBox) eraseList.push({ t: boxState.shape === "sphere" ? "sphere" : "box", c: boxState.c.slice(), s: boxState.s.slice(), yaw: boxState.yaw });
   selList.length = 0;
   boxState.on = false;
   boxApply();
   drawSel();
   drawErase();
-  $("eraseMsg").textContent = "Deleted " + (n ? n + " selected spot" + (n === 1 ? "" : "s") : "") + (n && hadBox ? " and " : "") + (hadBox ? "the box contents" : "") + ". Saving...";
+  $("eraseMsg").textContent = "Deleted " + (n ? n + " selected spot" + (n === 1 ? "" : "s") : "") + (n && hadBox ? " and " : "") + (hadBox ? (boxState.shape === "sphere" ? "the sphere contents" : "the box contents") : "") + ".";
 }
 function selectNone() {
   if (!selList.length && !boxState.on) return;
@@ -2634,22 +2833,25 @@ function selectNone() {
   drawSel();
 }
 async function saveErase() {
+  const snap = JSON.stringify(eraseList);
   const body = JSON.stringify({ note: "world coordinates; splat file x,y,z = world x,-z,y (for orientation 3)", orientation: pathData.orientation, spheres: eraseList });
   try {
     const r = await fetch("/__erase", { method: "POST", headers: { "Content-Type": "application/json" }, body });
     if (!r.ok) throw new Error(r.status);
+    savedJson = snap; loadBackups();
     $("eraseMsg").textContent = "Saved. Updating the splat file...";
+    if (eraseDirty()) draftChanged(); // something changed while saving
     for (let i = 0; i < 120; i++) {
       await new Promise((ok) => setTimeout(ok, 1500));
       const st = await fetch("/__bake-status", { cache: "no-store" }).then((x) => x.json());
       if (st.state === "done") return ($("eraseMsg").textContent = "Splat file updated (" + st.removed.toLocaleString() + " splats removed). Reload to see it.");
-      if (st.state === "error") return ($("eraseMsg").textContent = "Saved to erase.json, but updating the splat failed: " + st.error);
+      if (st.state === "error") return ($("eraseMsg").textContent = "Saved to erase.json, but updating the splat file failed: " + st.error + (/reading '/.test(st.error) ? ". This usually means the server is still running the old version: close it and re-run start-author.bat. Your deletions are saved and will apply then." : ""));
     }
   } catch {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([body], { type: "application/json" }));
     a.download = "erase.json";
-    a.click();
+    a.click(); savedJson = snap;
     $("eraseMsg").textContent = "Server can't save: downloaded erase.json instead. Close and re-run start-author.bat.";
   }
 }
@@ -2703,7 +2905,17 @@ function boxEnsureObj() {
   const fill = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xffc35c, transparent: true, opacity: 0.07, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
   fill.renderOrder = 997; edges.renderOrder = 998;
   boxObj.add(fill, edges);
-  boxObj.userData = { fill, edges, handles: [] };
+  // the sphere version of the same gizmo: a soft ball with three outlines (shown instead of the cube when the Sphere tool is on)
+  const sFill = new THREE.Mesh(new THREE.SphereGeometry(0.5, 32, 20), new THREE.MeshBasicMaterial({ color: 0xffc35c, transparent: true, opacity: 0.07, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+  const sEdges = new THREE.Group();
+  const circ = []; for (let k = 0; k < 72; k++) circ.push(new THREE.Vector3(Math.cos((k / 72) * Math.PI * 2) * 0.5, Math.sin((k / 72) * Math.PI * 2) * 0.5, 0));
+  const cg = new THREE.BufferGeometry().setFromPoints(circ), cm = new THREE.LineBasicMaterial({ color: 0xffc35c, depthTest: false, transparent: true });
+  const c1 = new THREE.LineLoop(cg, cm), c2 = new THREE.LineLoop(cg, cm), c3 = new THREE.LineLoop(cg, cm);
+  c2.rotation.x = Math.PI / 2; c3.rotation.y = Math.PI / 2;
+  sEdges.add(c1, c2, c3);
+  sFill.renderOrder = 997; sEdges.renderOrder = 998; c1.renderOrder = c2.renderOrder = c3.renderOrder = 998;
+  boxObj.add(sFill, sEdges);
+  boxObj.userData = { fill, edges, sFill, sEdges, handles: [] };
   const hg = new THREE.SphereGeometry(1, 14, 10);
   for (let i = 0; i < 7; i++) {
     const m = new THREE.Mesh(hg, new THREE.MeshBasicMaterial({ color: i === 6 ? 0xffffff : 0xffc35c, depthTest: false }));
@@ -2722,6 +2934,14 @@ function boxEnsureObj() {
     grp.rotation.set(ax === 2 ? Math.PI / 2 : 0, 0, ax === 0 ? -Math.PI / 2 : 0); // +Y of the arrow points along the cube's axis
     boxObj.add(grp); boxObj.userData.arrows.push(grp);
   }
+  // turn ring (green, like the up arrow: it turns the cube around the vertical axis). A white nub on it shows which way the cube faces.
+  const rg = new THREE.Group(), gm = new THREE.MeshBasicMaterial({ color: 0x4dd96b, depthTest: false });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.01, 8, 72), gm);
+  const pick = new THREE.Mesh(new THREE.TorusGeometry(1, 0.05, 6, 48), new THREE.MeshBasicMaterial({ visible: false })); // fatter invisible copy so the ring is easy to grab
+  const nub = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }));
+  for (const mm of [ring, pick, nub]) { mm.rotation.x = mm === nub ? 0 : Math.PI / 2; mm.renderOrder = 1000; mm.userData.h = 10; rg.add(mm); boxObj.userData.arrowMeshes.push(mm); }
+  boxObj.userData.ring = { rg, ring, pick, nub, key: "" };
+  boxObj.add(rg);
   overlay.add(boxObj);
 }
 function boxApply() { // push boxState into the drawn cube
@@ -2730,11 +2950,18 @@ function boxApply() { // push boxState into the drawn cube
   boxObj.position.fromArray(boxState.c);
   boxObj.rotation.set(0, (boxState.yaw * Math.PI) / 180, 0);
   const s = boxState.s;
+  if (boxState.shape === "sphere" && (s[0] !== s[1] || s[1] !== s[2])) s[1] = s[2] = s[0]; // a sphere is one size (the edits below already keep it so)
+  const round = boxState.shape === "sphere";
+  boxObj.userData.fill.visible = boxObj.userData.edges.visible = !round;
+  boxObj.userData.sFill.visible = boxObj.userData.sEdges.visible = round;
   boxObj.userData.fill.scale.set(s[0], s[1], s[2]);
   boxObj.userData.edges.scale.set(s[0], s[1], s[2]);
+  boxObj.userData.sFill.scale.set(s[0], s[1], s[2]);
+  boxObj.userData.sEdges.scale.set(s[0], s[1], s[2]);
   const hs = boxObj.userData.handles;
   for (let i = 0; i < 6; i++) hs[i].position.set((BOX_AXES[i][0] * s[0]) / 2, (BOX_AXES[i][1] * s[1]) / 2, (BOX_AXES[i][2] * s[2]) / 2);
   hs[6].position.set(0, 0, 0);
+  boxObj.userData.ring.rg.position.set(0, -s[1] / 2, 0); // the turn ring lies around the cube's base
   boxObj.userData.arrows.forEach((g, ax) => g.position.set(ax === 0 ? s[0] / 2 : 0, ax === 1 ? s[1] / 2 : 0, ax === 2 ? s[2] / 2 : 0));
 }
 function boxTick() { // handles keep the same size on screen, near or far
@@ -2743,6 +2970,22 @@ function boxTick() { // handles keep the same size on screen, near or far
   for (const h of boxObj.userData.handles) {
     h.visible = on && (h.userData.h === 6 ? boxMode === "move" : boxMode === "size"); // size: yellow dots on the faces; move: white middle dot and the arrows
     h.scale.setScalar(Math.max(0.01, camera.position.distanceTo(h.getWorldPosition(_bv)) * (h.userData.h === 6 ? 0.018 : 0.013)));
+  }
+  const R = boxObj.userData.ring;
+  R.rg.visible = on && boxMode === "move" && boxState.shape !== "sphere"; // a ball has nothing to turn
+  if (R.rg.visible) {
+    const d = camera.position.distanceTo(R.rg.getWorldPosition(_bv)), s = boxState.s;
+    const r = Math.round(((Math.hypot(s[0], s[2]) / 2) * 1.12 + 0.12) * 50) / 50;
+    const tube = Math.max(0.004, Math.pow(1.15, Math.round(Math.log(d * 0.0045) / Math.log(1.15))));
+    const key = r + "|" + tube.toFixed(4);
+    if (key !== R.key) {
+      R.key = key;
+      R.ring.geometry.dispose(); R.pick.geometry.dispose();
+      R.ring.geometry = new THREE.TorusGeometry(r, tube, 8, 72);
+      R.pick.geometry = new THREE.TorusGeometry(r, Math.max(tube * 4, 0.03), 6, 48);
+      R.nub.scale.setScalar(tube * 3.2);
+      R.nub.position.set(r, 0, 0);
+    }
   }
   for (const g of boxObj.userData.arrows) {
     g.visible = on && boxMode === "move";
@@ -2772,24 +3015,41 @@ function boxCreate() { // a 1 m cube a few metres in front of the camera, facing
 const HELP = {
   brush: "Paint over splats with the left mouse button to select them (yellow). Right-drag to look around, W A S D to move. Nothing is removed until you press Delete.",
   box: "Everything inside the cube turns yellow. Press Delete to remove it. Click the scene to put the cube there.",
+  sphere: "Everything inside the sphere turns yellow. Press Delete to remove it. Click the scene to put the sphere there.",
 };
 function setBoxMode(m) {
   boxMode = m;
   for (const b of document.querySelectorAll("#boxMode button")) b.classList.toggle("on", b.dataset.m === m);
-  $("boxHint").textContent = m === "move" ? "Drag an arrow to move the cube along that direction (red = X, green = up, blue = Z), or the white dot to move it any way. Shift with the white dot = up and down only." : "Drag a yellow dot to stretch that face of the cube. The opposite face stays put.";
+  // the instructions live in tooltips (hover Move, Resize, or the (i) next to them)
+  const sph = boxState.shape === "sphere", what = sph ? "sphere" : "cube";
+  const moveTip = "Drag an arrow to move the " + what + " along that direction (red = X, green = up, blue = Z), or the white dot to move it any way. Shift with the white dot = up and down only." + (sph ? "" : " Drag the green ring to turn it (Shift = steps of 15°).");
+  const sizeTip = "Drag a yellow dot to " + (sph ? "make the sphere bigger or smaller" : "stretch that face of the cube") + "." + (sph ? " The side you grab follows the pointer." : " The opposite face stays put.");
+  const mb = document.querySelectorAll("#boxMode button"); mb[0].title = moveTip + " (1)"; mb[1].title = sizeTip + " (2)";
+  $("boxInfo").title = m === "move" ? moveTip : sizeTip;
   boxApply();
 }
 function setTool(t) {
-  tool = t;
-  document.body.classList.toggle("boxtool", t === "box");
-  for (const b of document.querySelectorAll("#eraseTool button")) b.classList.toggle("on", b.dataset.t === t);
-  $("secBrush").hidden = t !== "brush";
-  $("secBox").hidden = t !== "box";
-  $("eraseHelp").textContent = HELP[t];
-  if (t === "box") setBoxMode(boxMode);
-  if (t === "box" && !boxState.on) boxCreate();
-  else { boxApply(); boxInputs(); }
-  if (t !== "brush") $("brushCur").classList.remove("show");
+  const shape = t === "box" || t === "sphere" ? t : null; // the cube and the sphere share one gizmo
+  const cur = shape || t;
+  const changed = !!shape && boxState.shape !== shape;
+  if (shape) boxState.shape = shape;
+  if (changed && shape === "sphere") { const a = (boxState.s[0] + boxState.s[1] + boxState.s[2]) / 3; boxState.s = [a, a, a].map((v) => +v.toFixed(3)); } // cube -> sphere: one size, the average
+  tool = shape ? "box" : t;
+  document.body.classList.toggle("boxtool", tool === "box");
+  for (const b of document.querySelectorAll("#eraseTool button")) b.classList.toggle("on", b.dataset.t === cur);
+  $("secBrush").hidden = tool !== "brush";
+  $("secBox").hidden = tool !== "box";
+  const round = boxState.shape === "sphere";
+  const lab = $("secBox").querySelector(".eLab"); if (lab) lab.textContent = round ? "Sphere" : "Box";
+  const wl = $("boxW").closest("label"); if (wl) wl.firstChild.textContent = round ? "Size " : "W ";
+  for (const id of ["boxH", "boxD"]) { const l = $(id).closest("label"); if (l) l.hidden = round; }
+  const yl = $("boxYaw").closest("label"); if (yl) yl.hidden = round;
+  $("boxFace").hidden = round;
+  $("eraseHelp").textContent = HELP[cur];
+  if (tool === "box") setBoxMode(boxMode);
+  if (tool === "box" && !boxState.on) boxCreate();
+  else { boxApply(); boxInputs(); if (changed && boxState.on) drawBox(); }
+  if (tool !== "brush") $("brushCur").classList.remove("show");
 }
 let editBeforeErase = false;
 function setErase(on) {
@@ -2800,7 +3060,7 @@ function setErase(on) {
   $("erasePanel").hidden = !on;
   if (on && editing) { editBeforeErase = true; setEditing(false); }
   if (!on && wasOn && editBeforeErase) { editBeforeErase = false; if (!preview) setEditing(true); } // back to editing, so Erase and Auto-pace stay put
-  if (on) { $("eraseMsg").textContent = ""; $("eraseHelp").textContent = HELP[tool]; }
+  if (on) { $("eraseMsg").textContent = ""; $("eraseHelp").textContent = HELP[tool === "box" ? boxState.shape : tool]; }
   boxApply();
   if (!on) {
     if (selList.length) { selList.length = 0; drawSel(); hudFlash("Selection cleared (nothing was deleted)"); }
@@ -2812,12 +3072,47 @@ function setErase(on) {
 if (AUTHOR) {
   $("eraseBtn").hidden = false;
   $("eraseBtn").addEventListener("click", () => setErase(!eraseOn));
+  const loadList = (arr) => { eraseList.length = 0; for (const e of arr) eraseList.push(e.t === "box" || e.t === "sphere" ? { t: e.t, c: e.c.slice(), s: e.s.slice(), yaw: e.yaw || 0 } : { p: e.p.slice(), r: e.r }); };
+  // earlier saves: the server keeps a copy of erase.json before each save; picking one loads it as a draft you can Save or Discard
+  loadBackups = async function () {
+    const sel = $("eraseBackups");
+    try {
+      const list = await fetch("/__erase-backups", { cache: "no-store" }).then((r) => (r.ok ? r.json() : []));
+      sel.length = 1; sel.options[0].textContent = list.length ? "Earlier saves..." : "No earlier saves yet";
+      for (const b of list) { const o = document.createElement("option"); o.value = b.name; const df = b.count - eraseList.length; o.dataset.t = b.time; o.dataset.n = b.count;
+        o.dataset.l = b.label || ""; o.textContent = (b.label ? "\u201c" + b.label + "\u201d \u00b7 " : "") + new Date(b.time).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }) + " · " + b.count + " area" + (b.count === 1 ? "" : "s") + (df ? " (" + Math.abs(df) + (df > 0 ? " more" : " fewer") + " than now)" : " (same count as now)"); sel.add(o); }
+      sel.disabled = !list.length;
+    } catch { sel.disabled = true; }
+  }
+  $("eraseBackups").addEventListener("change", async (e) => {
+    const name = e.target.value, opt = e.target.selectedOptions[0], when = opt && opt.dataset.t ? new Date(+opt.dataset.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "";
+    e.target.selectedIndex = 0; if (!name) return;
+    try {
+      const d = await fetch("/erase-backups/" + encodeURIComponent(name), { cache: "no-store" }).then((r) => r.json());
+      pushUndo(); loadList(d.spheres || []); drawErase(); draftChanged();
+      const msg = "Went back to " + (opt && opt.dataset.l ? "\u201c" + opt.dataset.l + "\u201d" : "the save from " + when) + " (" + eraseList.length + " deleted area" + (eraseList.length === 1 ? "" : "s") + "). Ctrl+Z goes back.";
+      hudFlash(msg); $("eraseMsg").textContent = msg + " Saving...";
+    } catch { $("eraseMsg").textContent = "Couldn't load that save."; }
+  });
+  // name the current version: it is kept for good (never pruned) and shows up in Earlier saves by that name
+  const nameRow = $("eraseNameRow"), nameIn = $("eraseNameIn");
+  $("eraseName").addEventListener("click", () => { nameRow.hidden = !nameRow.hidden; if (!nameRow.hidden) { nameIn.value = ""; nameIn.focus(); } });
+  async function nameVersion() {
+    const name = nameIn.value.trim(); if (!name) return nameIn.focus();
+    if (eraseDirty()) { clearTimeout(eraseTimer); await saveErase(); }
+    try {
+      const r = await fetch("/__erase-name", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+      if (!r.ok) throw new Error(r.status);
+      nameRow.hidden = true; hudFlash("Named this version \u201c" + name + "\u201d"); $("eraseMsg").textContent = "Named this version \u201c" + name + "\u201d. Find it under Earlier saves."; loadBackups();
+    } catch { $("eraseMsg").textContent = "Couldn't name it. Close and re-run start-author.bat, then try again."; }
+  }
+  $("eraseNameGo").addEventListener("click", nameVersion);
+  nameIn.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") nameVersion(); if (e.key === "Escape") nameRow.hidden = true; });
+  loadBackups(); draftChanged();
   $("eraseDone").addEventListener("click", () => setErase(false));
-  $("eraseSave").addEventListener("click", () => saveErase());
+  $("eraseSave").addEventListener("click", () => { clearTimeout(eraseTimer); saveErase(); });
   $("eraseDelete").addEventListener("click", deleteSelection);
   $("eraseNone").addEventListener("click", selectNone);
-  $("eraseUndo").addEventListener("click", () => eraseStep(-1));
-  $("eraseRedo").addEventListener("click", () => eraseStep(1));
   $("eraseClear").addEventListener("click", () => { if (!eraseList.length) return; pushUndo(); eraseList.length = 0; drawErase(); $("eraseMsg").textContent = "Deleted spots restored. Saving..."; });
   $("viewRings").addEventListener("click", () => { eraseRings = !eraseRings; applyView(); });
   $("viewDots").addEventListener("click", () => { eraseDots = !eraseDots; applyView(); });
@@ -2825,7 +3120,7 @@ if (AUTHOR) {
   for (const b of document.querySelectorAll("#eraseMode button")) b.addEventListener("click", () => setSelMode(b.dataset.m === "rem"));
   for (const b of document.querySelectorAll("#eraseTool button")) b.addEventListener("click", () => setTool(b.dataset.t));
   const boxEdited = () => { boxApply(); drawBox(); };
-  for (const [id, i] of [["boxW", 0], ["boxH", 1], ["boxD", 2]]) $(id).addEventListener("input", (e) => { const v = Number(e.target.value); if (v >= 0.05 && v <= 60) { pushUndoSoon(); boxState.s[i] = v; boxEdited(); } });
+  for (const [id, i] of [["boxW", 0], ["boxH", 1], ["boxD", 2]]) $(id).addEventListener("input", (e) => { const v = Number(e.target.value); if (v >= 0.05 && v <= 60) { pushUndoSoon(); if (boxState.shape === "sphere") boxState.s = [v, v, v]; else boxState.s[i] = v; boxEdited(); } });
   $("boxYaw").addEventListener("input", (e) => { pushUndoSoon(); boxState.yaw = Number(e.target.value); $("boxYawV").textContent = boxState.yaw + "°"; boxEdited(); });
   $("boxNew").addEventListener("click", () => { pushUndo(); boxCreate(); });
   $("boxFace").addEventListener("click", () => { pushUndo(); boxState.yaw = viewYaw(); boxApply(); boxInputs(); drawBox(); });
@@ -2857,6 +3152,13 @@ if (AUTHOR) {
   }
   for (const b of document.querySelectorAll("#boxMode button")) b.addEventListener("click", () => setBoxMode(b.dataset.m));
   for (const [id, i] of [["boxX", 0], ["boxY", 1], ["boxZ", 2]]) $(id).addEventListener("input", (e) => { const v = Number(e.target.value); if (e.target.value !== "" && Number.isFinite(v)) { pushUndoSoon(); boxState.c[i] = v; boxEdited(); } });
+  // the cube fields take numbers only: no letters, no "e", no pasted text
+  for (const id of ["boxX", "boxY", "boxZ", "boxW", "boxH", "boxD"]) {
+    const inp = $(id);
+    inp.addEventListener("keydown", (e) => { if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1 && !/[0-9.\-]/.test(e.key)) e.preventDefault(); });
+    inp.addEventListener("beforeinput", (e) => { if (e.data && /[^0-9.\-]/.test(e.data)) e.preventDefault(); });
+    inp.addEventListener("paste", (e) => { const t = (e.clipboardData || window.clipboardData).getData("text"); if (!/^\s*-?\d*\.?\d+\s*$/.test(t)) e.preventDefault(); });
+  }
   let undoSoonAt = 0; // typing in a size box makes many events: one undo step per burst
   function pushUndoSoon() { const now = performance.now(); if (now - undoSoonAt > 1200) pushUndo(); undoSoonAt = now; }
   const sizeEl = $("eraseR");
@@ -2968,12 +3270,61 @@ if (AUTHOR) {
     const b = u.dot(ray.direction), dd = u.dot(_w), ee = ray.direction.dot(_w), den = 1 - b * b;
     return Math.abs(den) < 1e-4 ? null : (b * ee - dd) / den;
   }
+  // the pointer's angle around the cube's centre in the horizontal plane (0 when pointing along the cube's x axis at turn 0); null if the view is edge-on
+  function ringAngle(ray, d) {
+    const p = ray.intersectPlane(d.plane, _p);
+    if (!p) return null;
+    return Math.atan2(-(p.z - d.c0[2]), p.x - d.c0[0]);
+  }
+  // Picking works in screen pixels, so a handle is grabbed when the pointer is merely NEAR it (not exactly on a thin arrow or dot).
+  const _sp = new THREE.Vector3(), _sq = new THREE.Vector3();
+  function toScreen(v, out) { // world point -> pixels; null when behind the camera
+    out.copy(v).project(camera);
+    if (out.z > 1) return null;
+    const r = canvas.getBoundingClientRect();
+    out.set(r.left + (out.x * 0.5 + 0.5) * r.width, r.top + (-out.y * 0.5 + 0.5) * r.height, out.z);
+    return out;
+  }
+  function segDist(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)) : 0;
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
+  const PICK_R = { dot: 18, arrow: 14, ring: 12 }; // pixels
   function pickHandle(x, y) {
     if (!boxObj || !boxObj.visible || tool !== "box") return -1;
-    const list = [...boxObj.userData.handles, ...boxObj.userData.arrowMeshes].filter((m) => m.visible && (m.parent === boxObj || m.parent.visible));
-    const hit = rayAt(x, y).intersectObjects(list, false)[0];
-    return hit ? hit.object.userData.h : -1;
+    boxObj.updateMatrixWorld(true);
+    const U = boxObj.userData; let best = -1, bd = 1e9;
+    const consider = (id, d, r, bias) => { if (d <= r && d + bias < bd) { bd = d + bias; best = id; } };
+    for (const h of U.handles) { // dots: the white middle one and the yellow face ones
+      if (!h.visible) continue;
+      const p = toScreen(h.getWorldPosition(_sp), _sp); if (!p) continue;
+      consider(h.userData.h, Math.hypot(p.x - x, p.y - y), PICK_R.dot, 0);
+    }
+    for (let ax = 0; ax < 3; ax++) { // arrows: the whole line from the cube out to the tip counts, with a generous width
+      const g = U.arrows[ax]; if (!g.visible) continue;
+      const k = g.scale.x, off = [0, 0, 0]; off[ax] = 1.36 * k;
+      const a = toScreen(boxObj.localToWorld(g.position.clone()), _sp);
+      const t = g.position.clone().add(new THREE.Vector3().fromArray(off));
+      const c = a && toScreen(boxObj.localToWorld(t), _sq); if (!a || !c) continue;
+      consider(7 + ax, segDist(x, y, a.x, a.y, c.x, c.y), PICK_R.arrow, 4); // slight bias so a dot wins when both are close
+    }
+    const R = U.ring; // turn ring: the whole circle
+    if (R.rg.visible) {
+      const r = parseFloat(R.key) || 1, y0 = R.rg.position.y; let prev = null;
+      for (let k = 0; k <= 48; k++) {
+        const th = (k / 48) * Math.PI * 2, p = toScreen(boxObj.localToWorld(new THREE.Vector3(Math.cos(th) * r, y0, Math.sin(th) * r)), _sp);
+        const cur = p ? [p.x, p.y] : null;
+        if (prev && cur) consider(10, segDist(x, y, prev[0], prev[1], cur[0], cur[1]), PICK_R.ring, 8);
+        prev = cur;
+      }
+    }
+    return best;
   }
+  window.addEventListener("pointermove", (e) => { // show a grab cursor when something can be picked
+    if (!eraseOn || preview || tool !== "box" || boxDrag || e.target !== canvas) return;
+    canvas.style.cursor = pickHandle(e.clientX, e.clientY) >= 0 ? "grab" : "";
+  });
   window.addEventListener("pointerdown", (e) => {
     if (!eraseOn || preview || tool !== "box" || e.target !== canvas || e.button !== 0) return;
     bdown = [e.clientX, e.clientY];
@@ -2984,7 +3335,13 @@ if (AUTHOR) {
     pushUndo();
     bdown = null;
     boxDrag = { h, c0: boxState.c.slice(), s0: boxState.s.slice() };
-    if (h === 6) {
+    if (h === 10) {
+      // turn ring: work in the horizontal plane through the cube's centre and track the pointer's angle around it
+      boxDrag.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(WORLD_UP, new THREE.Vector3().fromArray(boxState.c));
+      boxDrag.yaw0 = boxState.yaw;
+      boxDrag.a0 = ringAngle(rayAt(e.clientX, e.clientY).ray, boxDrag);
+      if (boxDrag.a0 == null) { boxDrag = null; return; }
+    } else if (h === 6) {
       const n = camera.getWorldDirection(new THREE.Vector3());
       boxDrag.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, new THREE.Vector3().fromArray(boxState.c));
       const p0 = rayAt(e.clientX, e.clientY).ray.intersectPlane(boxDrag.plane, new THREE.Vector3());
@@ -2993,11 +3350,22 @@ if (AUTHOR) {
       const a = BOX_AXES[h >= 7 ? (h - 7) * 2 : h];
       boxDrag.u = new THREE.Vector3(a[0], a[1], a[2]).applyAxisAngle(WORLD_UP, (boxState.yaw * Math.PI) / 180);
       if (h >= 7) boxDrag.t0 = axisT(rayAt(e.clientX, e.clientY).ray, boxDrag.c0, boxDrag.u) ?? 0; // an arrow slides the whole cube along its axis
+      else boxDrag.tf0 = axisT(rayAt(e.clientX, e.clientY).ray, boxDrag.c0, boxDrag.u); // resize: where along the axis the pointer grabbed
     }
   }, true);
   window.addEventListener("pointermove", (e) => {
     if (!boxDrag) return;
     const ray = rayAt(e.clientX, e.clientY).ray, d = boxDrag;
+    if (d.h === 10) {
+      const a = ringAngle(ray, d);
+      if (a == null) return;
+      let yaw = d.yaw0 + ((a - d.a0) * 180) / Math.PI;
+      if (e.shiftKey) yaw = Math.round(yaw / 15) * 15;
+      yaw = ((((yaw + 180) % 360) + 360) % 360) - 180; // keep it in the slider's -180..180
+      boxState.yaw = Math.round(yaw * 10) / 10;
+      boxApply(); boxInputs(); drawBox();
+      return;
+    }
     if (d.h === 6) {
       const p = ray.intersectPlane(d.plane, _p);
       if (!p) return;
@@ -3010,14 +3378,15 @@ if (AUTHOR) {
       const k = t - d.t0;
       boxState.c = [+(d.c0[0] + d.u.x * k).toFixed(3), +(d.c0[1] + d.u.y * k).toFixed(3), +(d.c0[2] + d.u.z * k).toFixed(3)];
     } else {
-      // size mode: where along the face's axis the pointer is: closest point between the pointer ray and the axis line through the cube's centre
-      const ax = d.h >> 1, sg = d.h % 2 === 0 ? 1 : -1;
+      // size mode: u already points out of the grabbed face, so the face moves by how far the pointer has slid along u since the grab.
+      // The opposite face stays put, and the cube grows or shrinks by exactly that much (no jump on grab).
+      const ax = d.h >> 1;
       const tf = axisT(ray, d.c0, d.u);
-      if (tf === null) return;
-      const to = (-sg * d.s0[ax]) / 2;
-      const size = Math.min(60, Math.max(0.05, sg * (tf - to)));
-      const tc = (to + to + sg * size) / 2;
+      if (tf === null || d.tf0 == null) return;
+      const size = Math.min(60, Math.max(0.05, d.s0[ax] + (tf - d.tf0)));
+      const tc = (size - d.s0[ax]) / 2; // centre slides half as far as the face
       boxState.s = d.s0.slice(); boxState.s[ax] = +size.toFixed(3);
+      if (boxState.shape === "sphere") { const sz = boxState.s[ax]; boxState.s = [sz, sz, sz]; } // a sphere grows evenly, so the grabbed side stays under the pointer
       boxState.c = [+(d.c0[0] + d.u.x * tc).toFixed(3), +(d.c0[1] + d.u.y * tc).toFixed(3), +(d.c0[2] + d.u.z * tc).toFixed(3)];
     }
     boxApply(); boxInputs(); drawBox();
@@ -3143,7 +3512,7 @@ function updateAuthorAids() {
   pipCam.aspect = r.width / r.height;
   pipCam.updateProjectionMatrix();
   pipCam.updateMatrixWorld(true);
-  pip.querySelector(".pipTitle").textContent = "Point " + (selected + 1) + " · how the tour sees it";
+  pip.querySelector(".pipTitle").textContent = "Chapter " + (selected + 1) + " · how the tour sees it";
   const full = renderer.getSize(new THREE.Vector2());
   const vx = r.left, vy = full.y - r.bottom;
   renderer.setScissorTest(true);
@@ -3173,7 +3542,7 @@ renderer.setAnimationLoop(frame);
 
 $("loader").classList.add("done");
 if (AUTHOR) {
-  hudFlash(pathData.waypoints.length ? "Loaded your saved path" : "Fly to a spot, press Space to drop a point");
+  hudFlash(pathData.waypoints.length ? "Loaded your saved path" : "Fly to a spot, press P to drop a chapter");
 }
 if (!AUTHOR) {
   const pb = $("ptsBtn");
@@ -3218,9 +3587,9 @@ const SP = { l: 8, r: 8, t: 26, b: 22 };
 let gTab = "speed", gLo = 0, gHi = 1;
 const R2D = 180 / Math.PI, _gp = new THREE.Vector3(), _gq = new THREE.Quaternion(), _ge = new THREE.Euler();
 const GHELP = {
-  speed: "dots: drag up / down = speed, sideways = move in time, double-click = type a value, F9 = easy ease (select several, hold Alt / ⌘ to spread them out) · click one to show its handles · handles: sideways = influence, up / down = speed, Alt / ⌘ = one side · drag the curve between points to speed up / slow down that stretch · double-click to reset · drag empty space to select several points (Shift = add)",
+  speed: "dots: drag up / down = speed, sideways = move in time, double-click = type a value, F9 = easy ease (select several, hold Alt / ⌘ to spread them out) · click one to show its handles · handles: sideways = influence, up / down = speed, Alt / ⌘ = one side · drag the curve between chapters to speed up / slow down that stretch · double-click to reset · drag empty space to select several chapters (Shift = add)",
   look: "orange: heading (left / right) · blue: tilt (up / down) · drag a dot up / down to turn the view, sideways to move it in time · drag empty space to select several",
-  height: "drag a dot up / down to raise or lower that point, sideways to move it in time · drag empty space to select several",
+  height: "drag a dot up / down to raise or lower that chapter, sideways to move it in time · drag empty space to select several",
 };
 function seriesModel(tab) {
   const wps = pathData.waypoints, n = wps.length;
@@ -3250,7 +3619,7 @@ function niceStep(span) {
 }
 function drawSeries(c, g) {
   const ser = seriesModel(gTab);
-  if (!ser) { c.fillStyle = "#d8d3ca"; c.font = "12px system-ui"; c.fillText("Add at least 2 points to see this graph", 12, g.H / 2); return; }
+  if (!ser) { c.fillStyle = "#d8d3ca"; c.font = "12px Geist, system-ui, sans-serif"; c.fillText("Add at least 2 chapters to see this graph", 12, g.H / 2); return; }
   if (!speedDrag) {
     let lo = Infinity, hi = -Infinity;
     ser.forEach((s) => { s.curve.forEach((v) => { lo = Math.min(lo, v); hi = Math.max(hi, v); }); s.nodes.forEach((nd) => { lo = Math.min(lo, nd.v); hi = Math.max(hi, nd.v); }); });
@@ -3382,7 +3751,7 @@ function drawSpeed() {
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.clearRect(0, 0, g.W, g.H);
   if (gTab !== "speed") return drawSeries(c, g);
-  if (!m) { c.fillStyle = "#d8d3ca"; c.font = "12px system-ui"; c.fillText("Add at least 2 points to see speed", 12, g.H / 2); return; }
+  if (!m) { c.fillStyle = "#d8d3ca"; c.font = "12px Geist, system-ui, sans-serif"; c.fillText("Add at least 2 chapters to see speed", 12, g.H / 2); return; }
   if (!speedDrag) speedYMax = speedYScale(m);
   const X = (t) => g.x0 + (g.x1 - g.x0) * t, Y = (v) => g.y0 - (g.y0 - g.y1) * Math.min(v / speedYMax, 1.02);
   c.font = "10px ui-monospace, Consolas, monospace";
@@ -3489,7 +3858,7 @@ function seriesSetFromY(hit, e) {
 function speedTimeFromX(d, e) {
   const g = speedGeom(), wps = pathData.waypoints, n = wps.length;
   const idx = (d.group && d.group.length > 1 ? d.group : [d.i]).filter((i) => i > 0 && i < n - 1).sort((a, b) => a - b);
-  if (!idx.length) return hudFlash("The first and last points stay at the start and the end");
+  if (!idx.length) return hudFlash("The first and last chapters stay at the start and the end");
   const dt = (e.clientX - d.sx) / (g.x1 - g.x0);
   const c = d.tBase[idx[0]], span = d.tBase[idx[idx.length - 1]] - c;
   const scale = d.spread && idx.length > 1 ? Math.max(0.1, 1 + dt / Math.max(span, 0.02)) : null;
@@ -3557,12 +3926,12 @@ function applyInterp(idx, kind) {
     }
   });
   save(); rebuildPath(); speedDirty = true;
-  hudFlash({ ease: "Easy ease", easein: "Easy ease in", easeout: "Easy ease out", linear: "Linear" }[kind] + (idx.length > 1 ? " · " + idx.length + " points" : ""));
+  hudFlash({ ease: "Easy ease", easein: "Easy ease in", easeout: "Easy ease out", linear: "Linear" }[kind] + (idx.length > 1 ? " · " + idx.length + " chapters" : ""));
 }
 window.addEventListener("keydown", (e) => {
   if (!AUTHOR || !speedOn || gTab !== "speed" || e.key !== "F9" || /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) return;
   const idx = gSel.size ? [...gSel] : selected >= 0 ? [selected] : [];
-  if (!idx.length) return hudFlash("Select a point first");
+  if (!idx.length) return hudFlash("Select a chapter first");
   e.preventDefault();
   applyInterp(idx, e.shiftKey ? (e.ctrlKey || e.metaKey ? "easeout" : "easein") : "ease");
 });
@@ -3572,7 +3941,7 @@ function openValBox(h, e) {
   if (!valBox) {
     valBox = document.createElement("div");
     valBox.id = "valBox";
-    valBox.style.cssText = "position:fixed;z-index:6;padding:10px 12px;border-radius:10px;background:#141416f7;border:1px solid #ffffff33;color:#f3efe8;font:12px system-ui;backdrop-filter:blur(14px);box-shadow:0 8px 28px #0008;min-width:170px";
+    valBox.style.cssText = "position:fixed;z-index:6;padding:10px 12px;border-radius:10px;background:#141416f7;border:1px solid #ffffff33;color:#f3efe8;font:12px Geist, system-ui;backdrop-filter:blur(14px);box-shadow:0 8px 28px #0008;min-width:170px";
     document.body.appendChild(valBox);
     valBox.addEventListener("keydown", (ev) => { ev.stopPropagation(); if (ev.key === "Escape") closeValBox(); });
     valBox.addEventListener("pointerdown", (ev) => ev.stopPropagation());
@@ -3594,7 +3963,7 @@ function openValBox(h, e) {
   fields.push({ k: "z", label: "Position Z (m)", val: w.p[2], dec: 2 });
   if (i > 0 && i < n - 1) fields.push({ k: "t", label: "Time (s)", val: wpT[i] * dur, dec: 1 });
   const grp = gSel.size > 1 && gSel.has(i) ? [...gSel] : [i];
-  valBox.innerHTML = "<div style='opacity:.7;margin-bottom:6px'>Point " + (i + 1) + (grp.length > 1 ? " + " + (grp.length - 1) + " selected" : "") + "</div>" +
+  valBox.innerHTML = "<div style='opacity:.7;margin-bottom:6px'>Chapter " + (i + 1) + (grp.length > 1 ? " + " + (grp.length - 1) + " selected" : "") + "</div>" +
     fields.map((f) => "<label style='display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 0'>" + f.label + "<input data-k='" + f.k + "' type='number' step='any' value='" + f.val.toFixed(f.dec) + "' style='width:76px;height:26px;border-radius:6px;border:1px solid #ffffff2a;background:#0e0e10;color:#f3efe8;font-size:13px;padding:0 6px'></label>").join("") +
     "<div style='display:flex;gap:6px;margin-top:8px'><button data-a='ok' style='flex:1;height:26px;border-radius:6px;border:0;background:#f3efe8;color:#141416;font-weight:600;cursor:pointer'>Set</button>" +
     (gTab === "speed" ? "<button data-a='auto' style='height:26px;border-radius:6px;border:1px solid #ffffff33;background:none;color:#f3efe8;cursor:pointer'>Auto</button>" : "") +
@@ -3682,7 +4051,7 @@ if (AUTHOR) {
   $("speedReset").addEventListener("click", () => {
     let any = false;
     pathData.waypoints.forEach((w) => { if (w.v != null || w.vb != null || w.io != null || w.ii != null) { delete w.v; delete w.vb; delete w.io; delete w.ii; any = true; } });
-    if (any) { save(); rebuildPath(); hudFlash("All point speeds and handles back to automatic"); } else hudFlash("Nothing to reset");
+    if (any) { save(); rebuildPath(); hudFlash("All chapter speeds and handles back to automatic"); } else hudFlash("Nothing to reset");
   });
   const cv = $("speedCv");
   cv.addEventListener("pointerdown", (e) => {
@@ -3749,7 +4118,7 @@ if (AUTHOR) {
         const hits = [...new Set(graphNodeSpots().filter((p) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1).map((p) => p.i))];
         gSel = d.add ? new Set([...gSel, ...hits]) : new Set(hits);
         if (hits.length) selectPoint(hits[0]);
-        hudFlash(hits.length ? hits.length + (hits.length === 1 ? " point selected" : " points selected · drag any of them to move them together") : "No points in the box");
+        hudFlash(hits.length ? hits.length + (hits.length === 1 ? " chapter selected" : " chapters selected · drag any of them to move them together") : "No chapters in the box");
       } else if (!d.add) gSel = new Set();
     } else if (d && d.moved) save();
     speedDrag = null;
@@ -3774,7 +4143,7 @@ const PACE_SPEED = 1.1; // metres per second of travel
 const PACE_TURN = 18; // degrees per second of turning
 function autoPace(total) {
   const wps = pathData.waypoints, n = wps.length;
-  if (!curve || n < 3) return hudFlash("Need at least 3 points to pace");
+  if (!curve || n < 3) return hudFlash("Need at least 3 chapters to pace");
   const len = curve.getLength();
   const raw = [];
   let maxRate = 0;
@@ -3815,6 +4184,11 @@ if (AUTHOR) {
     $("paceMin").value = Math.floor(d / 60);
     $("paceSec").value = d % 60;
     pp.hidden = false;
+    // sit directly under the Auto-pace button (left edges lined up), kept inside the window
+    const br = $("paceBtn").getBoundingClientRect();
+    pp.style.right = "auto";
+    pp.style.top = Math.round(br.bottom + 8) + "px";
+    pp.style.left = Math.round(Math.max(12, Math.min(br.left, innerWidth - pp.offsetWidth - 12))) + "px";
     $("paceBtn").classList.add("on");
     $("paceMin").select();
   });
@@ -3838,11 +4212,10 @@ function setPreview(on) {
   const pb = $("ptsBtn");
   document.body.classList.toggle("author", !on);
   document.body.classList.toggle("previewing", on);
-  $("prevBtn").textContent = on ? "Exit preview" : "Preview";
   $("prevBtn").classList.toggle("on", on);
   $("editBtn").hidden = on;
   $("author").hidden = on;
-  pb.textContent = on ? "Chapters" : "Points";
+  pb.textContent = on ? "Chapters" : "Chapters";
   pb.classList.remove("on");
   if (on) {
     $("pts").hidden = true;
@@ -3854,7 +4227,6 @@ function setPreview(on) {
       $("playBtn").textContent = "▶";
     }
     renderChapters();
-    hudFlash("Preview · this is what visitors see · Esc to exit");
   } else {
     pb.hidden = false;
     $("pts").hidden = false;

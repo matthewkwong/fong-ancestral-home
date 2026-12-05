@@ -32,7 +32,11 @@ export function bakeFile({ src, marks, orientation = 0, out }) {
     const th = ((m.yaw || 0) * Math.PI) / 180;
     return { c: m.c, cs: Math.cos(th), sn: Math.sin(th), h: [m.s[0] / 2, m.s[1] / 2, m.s[2] / 2], n: 0 }; // a cube turned about the world up axis
   });
-  const balls = marks.filter((m) => m.t !== "box").map((m) => ({
+  const spheres = marks.filter((m) => m.t === "sphere").map((m) => { // a sphere (an ellipsoid if stretched), turned like the cube
+    const th = ((m.yaw || 0) * Math.PI) / 180;
+    return { c: m.c, cs: Math.cos(th), sn: Math.sin(th), h: [m.s[0] / 2, m.s[1] / 2, m.s[2] / 2], n: 0 };
+  });
+  const balls = marks.filter((m) => m.t !== "box" && m.t !== "sphere").map((m) => ({
     c: [R[0][0] * m.p[0] + R[1][0] * m.p[1] + R[2][0] * m.p[2], R[0][1] * m.p[0] + R[1][1] * m.p[1] + R[2][1] * m.p[2], R[0][2] * m.p[0] + R[1][2] * m.p[1] + R[2][2] * m.p[2]],
     r: m.r, r2: m.r * m.r, n: 0,
   }));
@@ -45,7 +49,7 @@ export function bakeFile({ src, marks, orientation = 0, out }) {
   if (16 + sizes.reduce((a, b) => a + b, 0) !== buf.length) throw new Error("unexpected SPZ layout; left unchanged");
   const keep = new Uint8Array(N).fill(1), s = 1 / (1 << frac);
   let removed = 0;
-  for (let i = 0; i < N && (balls.length || boxes.length); i++) {
+  for (let i = 0; i < N && (balls.length || boxes.length || spheres.length); i++) {
     const o = 16 + i * 9;
     let x = buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16); if (x & 0x800000) x -= 0x1000000;
     let y = buf[o + 3] | (buf[o + 4] << 8) | (buf[o + 5] << 16); if (y & 0x800000) y -= 0x1000000;
@@ -56,6 +60,11 @@ export function bakeFile({ src, marks, orientation = 0, out }) {
       const wx = R[0][0] * x + R[0][1] * y + R[0][2] * z - b.c[0], wy = R[1][0] * x + R[1][1] * y + R[1][2] * z - b.c[1], wz = R[2][0] * x + R[2][1] * y + R[2][2] * z - b.c[2];
       const lx = b.cs * wx - b.sn * wz, lz = b.sn * wx + b.cs * wz;
       if (lx >= -b.h[0] && lx <= b.h[0] && wy >= -b.h[1] && wy <= b.h[1] && lz >= -b.h[2] && lz <= b.h[2]) { b.n++; if (keep[i]) { keep[i] = 0; removed++; } }
+    }
+    for (const b of spheres) {
+      const wx = R[0][0] * x + R[0][1] * y + R[0][2] * z - b.c[0], wy = R[1][0] * x + R[1][1] * y + R[1][2] * z - b.c[1], wz = R[2][0] * x + R[2][1] * y + R[2][2] * z - b.c[2];
+      const lx = (b.cs * wx - b.sn * wz) / b.h[0], ly = wy / b.h[1], lz = (b.sn * wx + b.cs * wz) / b.h[2];
+      if (lx * lx + ly * ly + lz * lz <= 1) { b.n++; if (keep[i]) { keep[i] = 0; removed++; } }
     }
     for (const b of balls) {
       const dx = x - b.c[0]; if (dx > b.r || dx < -b.r) continue; // many brush balls: skip the far ones cheaply
@@ -79,5 +88,5 @@ export function bakeFile({ src, marks, orientation = 0, out }) {
   const tmp = out + ".tmp";
   fs.writeFileSync(tmp, gz);
   replaceFile(tmp, out);
-  return { total: N, removed, per: [...balls, ...boxes].map((b) => b.n), mb: gz.length / 1048576 };
+  return { total: N, removed, per: [...balls, ...boxes, ...spheres].map((b) => b.n), mb: gz.length / 1048576 };
 }
