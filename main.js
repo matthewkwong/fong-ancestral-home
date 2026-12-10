@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { SparkRenderer, SplatMesh, SplatEdit, SplatEditSdf, SplatEditSdfType, SplatEditRgbaBlendMode } from "@sparkjsdev/spark";
+import { SparkRenderer, SplatMesh, SplatEdit, SplatEditSdf, SplatEditSdfType, SplatEditRgbaBlendMode, dyno } from "@sparkjsdev/spark";
 
 /* ------------------------------------------------------------------ *
  *  Setup
@@ -238,6 +238,144 @@ try {
 camera.near = Math.max(diag * 0.0003, 0.001);
 camera.far = diag * 20;
 camera.updateProjectionMatrix();
+
+/* ------------------------------------------------------------------ *
+ *  Reveal: on a visitor's first load the house appears as a sparse skeleton of dots that washes outward from where
+ *  the tour starts, then a second wave fills it in. Plays once, then the effect is removed so the scene runs at full speed.
+ *  Settings are the ones chosen in reveal.html (reveal mode, "Dots, then fill in"). Skipped in author mode or with ?noreveal.
+ * ------------------------------------------------------------------ */
+const REVEAL = {
+  on: (!AUTHOR || params.has("tune")) && !params.has("noreveal"),
+  seconds: 10, skipStart: 0.15, radiusPct: 10, softness: 1.5, noise: 0.6,
+  dotSpacing: 3.5, dotSize: 0.45, fillDelay: 0.1, glow: 2.5, glowColor: "#f5af00",
+  tourAt: 0.2,    // the tour starts when the reveal is this far through (0-1)
+  state: "idle", t: 0,   // idle -> playing -> done
+};
+let revealU = null;
+let attachReveal = null;
+window.__reveal = REVEAL;   // debug hook
+const TUNE_KEY = "china26-reveal-tune";
+if (params.has("tune")) {   // ?tune remembers the slider values, so Replay (a reload) uses them
+  try { const t = JSON.parse(localStorage.getItem(TUNE_KEY) || "{}"); if (t.tourAt >= 0 && t.tourAt <= 1) REVEAL.tourAt = t.tourAt; if (t.seconds > 0) REVEAL.seconds = t.seconds; } catch {}
+}
+if (REVEAL.on) {
+  const U = {
+    now: dyno.dynoFloat(-1), speed: dyno.dynoFloat(1 / REVEAL.seconds), R: dyno.dynoFloat(1), band: dyno.dynoFloat(1),
+    jitter: dyno.dynoFloat(1), head: dyno.dynoFloat(REVEAL.skipStart), glowAmt: dyno.dynoFloat(REVEAL.glow),
+    glow: dyno.dynoVec3(new THREE.Vector3()), dotKeep: dyno.dynoFloat(1 / REVEAL.dotSpacing),
+    dotSz: dyno.dynoFloat(0.002 * REVEAL.dotSize), fillStart: dyno.dynoFloat(Math.min(0.9, REVEAL.fillDelay)),
+    cam: dyno.dynoVec3(new THREE.Vector3()), p0: dyno.dynoVec4(new THREE.Vector4(0, 0, 0, 0)),
+  };
+  { const g = new THREE.Color(REVEAL.glowColor); U.glow.value.set(g.r, g.g, g.b); }
+  revealU = U;
+  const revealShader = new dyno.Dyno({
+    inTypes: { gsplat: dyno.Gsplat, now: "float", speed: "float", R: "float", band: "float", jitter: "float", head: "float",
+               glowAmt: "float", glow: "vec3", dotKeep: "float", dotSz: "float", fillStart: "float", cam: "vec3", p0: "vec4" },
+    outTypes: { gsplat: dyno.Gsplat },
+    globals: () => [dyno.unindent(`
+      float hash13(vec3 p) {
+        p = fract(p * 0.1031);
+        p += dot(p, p.zyx + 31.32);
+        return fract((p.x + p.y) * p.z);
+      }
+    `)],
+    statements: ({ inputs, outputs }) => dyno.unindentLines(`
+      ${outputs.gsplat} = ${inputs.gsplat};
+      vec3 c = ${inputs.gsplat}.center;
+      float n = hash13(c * 4.0);
+      float a = clamp((${inputs.now} - ${inputs.p0}.w) * ${inputs.speed} + ${inputs.head}, 0.0, 1.0);
+      float aD = clamp(a / max(1.0 - ${inputs.fillStart}, 0.01), 0.0, 1.0);                          // dots wave
+      float aF = clamp((a - ${inputs.fillStart}) / max(1.0 - ${inputs.fillStart}, 0.01), 0.0, 1.0);  // fill wave, starts a little later
+      float eD = aD * aD * (3.0 - 2.0 * aD);
+      float eF = aF * aF * (3.0 - 2.0 * aF);
+      float fD = eD * (${inputs.R} + ${inputs.band});
+      float fF = eF * (${inputs.R} + ${inputs.band});
+      float dd = distance(c, ${inputs.p0}.xyz) + n * ${inputs.jitter};
+      float h = smoothstep(fD - ${inputs.band}, fD, dd);
+      float hF = smoothstep(fF - ${inputs.band}, fF, dd);
+      h = h * h * (3.0 - 2.0 * h);
+      float hFs = hF * hF * (3.0 - 2.0 * hF);
+      if (h >= 0.995) {
+        ${outputs.gsplat}.scales = vec3(0.0);
+        ${outputs.gsplat}.rgba.a = 0.0;
+      } else {
+        float k = 1.0 - h;
+        vec3 s0 = ${inputs.gsplat}.scales;
+        float a0 = ${inputs.gsplat}.rgba.a;
+        float isDot = step(hash13(c * 13.7 + 3.1), ${inputs.dotKeep});
+        float fillT = 1.0 - hFs;                                                   // 0 = still a dot, 1 = filled in
+        float dotA = smoothstep(0.05, 0.3, a0) * k * isDot;
+        ${outputs.gsplat}.rgba.a = mix(dotA, a0, fillT);
+        // grow the short axes first and the long axis last, so a splat goes dot -> disc -> full shape and never looks like a stick
+        float mx = max(max(s0.x, s0.y), s0.z);
+        float mn = min(min(s0.x, s0.y), s0.z);
+        float tEarly = smoothstep(0.0, 0.6, fillT);
+        float tMid   = smoothstep(0.2, 0.8, fillT);
+        float tLate  = smoothstep(0.45, 1.0, fillT);
+        vec3 tt = vec3(s0.x >= mx ? tLate : (s0.x <= mn ? tEarly : tMid),
+                       s0.y >= mx ? tLate : (s0.y <= mn ? tEarly : tMid),
+                       s0.z >= mx ? tLate : (s0.z <= mn ? tEarly : tMid));
+        float dsz = ${inputs.dotSz} * distance(c, ${inputs.cam});                 // dots stay one size on screen, near or far
+        ${outputs.gsplat}.scales = mix(vec3(dsz), s0, tt);
+        ${outputs.gsplat}.rgba.rgb += ${inputs.glow} * (h * (1.0 - h) * 4.0 * ${inputs.glowAmt});
+      }
+    `),
+  });
+  // attach straight away, with the clock parked before zero, so the house starts hidden (no flash of the full scene)
+  attachReveal = () => {
+    mesh.objectModifier = dyno.dynoBlock({ gsplat: dyno.Gsplat }, { gsplat: dyno.Gsplat }, ({ gsplat }) => ({
+      gsplat: revealShader.apply({ gsplat, ...U }).gsplat,
+    }));
+    mesh.updateGenerator();
+  };
+  attachReveal();
+}
+const _revQinv = new THREE.Quaternion();
+// start the tour (once), unless the visitor already took over: picked a chapter, pressed play, or is exploring freely
+// play the reveal again from the start (R): the house hides, then the dots wave runs from where the visitor now stands
+function revealRestart() {
+  if (!REVEAL.on || !revealU || !attachReveal) return false;
+  revealU.now.value = -1;
+  attachReveal();
+  REVEAL.state = "idle"; REVEAL.t = 0;
+  REVEAL.holdTour = true; REVEAL.startU = tourU;
+  return true;
+}
+function revealStartTour() {
+  if (!REVEAL.holdTour) return;
+  REVEAL.holdTour = false;
+  if (mode === "tour" && !playing && tourU === REVEAL.startU) {
+    playing = true;
+    $("playBtn").textContent = "❚❚";
+  }
+}
+function revealTick(dt) {
+  if (!REVEAL.on || REVEAL.state === "done" || !revealU) return;
+  const U = revealU;
+  if (REVEAL.state === "idle") {
+    if (!$("loader").classList.contains("done")) return;      // wait until the page is ready, then start from where the visitor is
+    _revQinv.copy(mesh.quaternion).invert();
+    const o = camera.position.clone().applyQuaternion(_revQinv);
+    U.p0.value.set(o.x, o.y, o.z, 0);
+    U.cam.value.copy(o);
+    const unit = diag;
+    const radius = unit * REVEAL.radiusPct / 100;
+    U.R.value = (camera.position.distanceTo(center) + unit * 0.62) * 1.1;     // far enough to reach every corner of the house
+    U.band.value = radius * REVEAL.softness;
+    U.jitter.value = radius * REVEAL.noise;
+    REVEAL.state = "playing"; REVEAL.t = 0;
+  }
+  REVEAL.t += Math.max(0, Math.min(dt, 0.05));          // capped, so a long stall (first-time shader build) can't skip the reveal
+  U.now.value = REVEAL.t;
+  { _revQinv.copy(mesh.quaternion).invert(); U.cam.value.copy(camera.position).applyQuaternion(_revQinv); }   // dot size follows the camera
+  if (REVEAL.t >= REVEAL.seconds * REVEAL.tourAt) revealStartTour();   // the tour begins while the last of the house is still filling in
+  if (REVEAL.t < REVEAL.seconds + 0.3) { mesh.updateVersion(); return; }
+  // finished: remove the effect so the scene runs at full speed (and any stray splat outside the reach shows up)
+  mesh.objectModifier = undefined;
+  mesh.updateGenerator();
+  REVEAL.state = "done";
+  revealStartTour();
+}
 
 /* ------------------------------------------------------------------ *
  *  Ground: heightfield built from the splats so you can't fly under the floor
@@ -2386,6 +2524,7 @@ function resetView() {
     lookYaw = lookPitch = 0;
     $("playBtn").textContent = "▶";
     $("slider").value = 0;
+    if (REVEAL.on) snapTour(0);   // put the camera at the start right away, so the reveal starts from there
   } else {
     const w = pathData.waypoints[0];
     if (w) {
@@ -2398,6 +2537,7 @@ function resetView() {
     syncYawPitchFromCamera();
     vel.set(0, 0, 0);
   }
+  revealRestart();   // with the reveal on, going back to the start replays it (and the tour follows at the set point)
   hudFlash("Back to the start");
 }
 $("resetBtn").addEventListener("click", resetView);
@@ -2565,6 +2705,7 @@ let lastLook = 0;
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
+  revealTick(dt);
 
   if (mode === "free") {
     const s = baseSpeed() * speedMul * (keys.has("shift") ? 3 : 1);
@@ -3535,10 +3676,39 @@ startPose();
 const defaultStart = { p: camera.position.clone(), q: camera.quaternion.clone() };
 if (curve && !AUTHOR) {
   setMode("tour");
-  playing = true; // visitors: the tour starts by itself
-  $("playBtn").textContent = "❚❚";
+  // visitors: the tour starts by itself, but only once the reveal has finished (it waits at the first spot meanwhile)
+  REVEAL.startU = tourU;
+  REVEAL.holdTour = REVEAL.on;
+  playing = !REVEAL.on;
+  $("playBtn").textContent = playing ? "❚❚" : "▶";
 } else setMode("free");
 renderer.setAnimationLoop(frame);
+
+/* Tuning panel (add ?tune to the address): sliders for the reveal and tour start, loaded only when asked for. */
+if (params.has("tune") && REVEAL.on) {
+  const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "./vendor/dialkit/styles.css"; document.head.append(css);
+  const st = document.createElement("style"); st.textContent = ".dialkit-folder-root{display:flex !important;flex-direction:column} .dialkit-folder-root>.dialkit-panel-header{display:contents} .dialkit-folder-root>.dialkit-panel-header>.dialkit-folder-header-top{order:1} .dialkit-folder-root>.dialkit-folder-content{order:2} .dialkit-folder-root>.dialkit-panel-header>.dialkit-panel-toolbar{order:3;margin-top:8px} .dialkit-folder-root>.dialkit-folder-content>.dialkit-folder-inner{display:flex;flex-direction:column} .dialkit-folder-root .dialkit-versions{order:99}"; document.head.append(st);   // Copy prompt and New version go to the bottom of the panel
+  const js = document.createElement("script"); js.src = "./vendor/dialkit/browser.global.js";
+  js.onload = () => {
+    DialKit.createDialRoot({ position: "top-right", defaultOpen: true, theme: "dark" });
+    DialKit.createDialKit("Reveal", {
+      "Tour starts at (%)": [Math.round(REVEAL.tourAt * 100), 0, 100, 1],
+      "Reveal duration (s)": [REVEAL.seconds, 2, 30, 0.5],
+      "Replay": { type: "action" },
+      "Copy settings": { type: "action" },
+    }, {
+      onAction: (name) => {
+        if (name === "Replay") resetView();   // same as pressing R: back to the start and the reveal plays again
+        else if (name === "Copy settings") navigator.clipboard?.writeText(JSON.stringify({ tourAt: REVEAL.tourAt, seconds: REVEAL.seconds }, null, 2)).catch(() => {});
+      },
+    }).subscribe((v) => {
+      REVEAL.tourAt = v["Tour starts at (%)"] / 100;
+      if (v["Reveal duration (s)"] !== REVEAL.seconds) { REVEAL.seconds = v["Reveal duration (s)"]; if (revealU) revealU.speed.value = 1 / REVEAL.seconds; }
+      try { localStorage.setItem(TUNE_KEY, JSON.stringify({ tourAt: REVEAL.tourAt, seconds: REVEAL.seconds })); } catch {}
+    }, false);
+  };
+  document.head.append(js);
+}
 
 $("loader").classList.add("done");
 if (AUTHOR) {

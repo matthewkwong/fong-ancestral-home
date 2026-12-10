@@ -5,33 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Fong Ancestral Home · reveal</title>
   <style>
-    html, body { margin: 0; height: 100%; background: #0b0b0c; overflow: hidden; font-family: system-ui, sans-serif; }
+    @font-face { font-family:"Geist"; font-style:normal; font-weight:100 900; font-display:swap; src:url("fonts/geist-latin-wght-normal.woff2") format("woff2"); }
+    html, body { margin: 0; height: 100%; background: #0b0b0c; overflow: hidden; font-family: "Geist", system-ui, sans-serif; }
     canvas { display: block; width: 100%; height: 100%; }
-    #hud { position: fixed; left: 16px; bottom: 16px; color: #bbb; font-size: 12px; line-height: 1.6;
-           background: rgba(0,0,0,.45); padding: 10px 12px; border-radius: 8px; user-select: none; }
-    #hud b { color: #fff; font-weight: 600; }
     #status { position: fixed; inset: 0; display: grid; place-items: center; color: #888; font-size: 13px;
               pointer-events: none; transition: opacity .6s; text-align: center; padding: 24px; }
 
-    #gear { position: fixed; top: 14px; right: 14px; width: 36px; height: 36px; border-radius: 10px; border: 0;
-            background: rgba(20,20,22,.7); color: #ddd; font-size: 18px; cursor: pointer; backdrop-filter: blur(8px); }
-    #panel { position: fixed; top: 58px; right: 14px; width: 268px; max-height: calc(100% - 80px); overflow: auto;
-             background: rgba(18,18,20,.82); color: #ccc; border-radius: 12px; padding: 12px 14px 14px;
-             font-size: 12px; backdrop-filter: blur(10px); display: none; }
-    #panel.open { display: block; }
-    #panel h4 { margin: 12px 0 6px; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #777; font-weight: 600; }
-    #panel h4:first-child { margin-top: 0; }
-    .row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; margin: 7px 0; }
-    .row label { color: #bbb; }
-    .row output { color: #fff; font-variant-numeric: tabular-nums; }
-    .row input[type=range] { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: #e8a85a; }
-    .row select, .row input[type=color] { grid-column: 1 / -1; width: 100%; background: #26262a; color: #eee; border: 0;
-             border-radius: 6px; padding: 6px 8px; font-size: 12px; }
-    .row input[type=color] { height: 30px; padding: 2px; }
-    .check { display: flex; align-items: center; gap: 8px; margin: 8px 0; color: #bbb; }
-    .btns { display: flex; gap: 6px; margin-top: 12px; }
-    .btns button { flex: 1; background: #2b2b30; color: #eee; border: 0; border-radius: 6px; padding: 7px 0; font-size: 12px; cursor: pointer; }
-    .btns button:hover { background: #38383e; }
+    #photo { position: fixed; inset: 0; pointer-events: none; opacity: 0; z-index: 1; overflow: hidden;
+             background: radial-gradient(ellipse at center, transparent 42%, rgba(24,12,0,.8) 100%); }
+    #photo::after { content: ""; position: absolute; inset: -50%; opacity: .4; mix-blend-mode: overlay; animation: grain .7s steps(6) infinite;
+             background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+    @keyframes grain { 0% { transform: translate(0,0) } 20% { transform: translate(-5%,3%) } 40% { transform: translate(4%,-6%) } 60% { transform: translate(-3%,5%) } 80% { transform: translate(6%,2%) } 100% { transform: translate(0,0) } }
+    #split { position: fixed; top: 0; bottom: 0; left: 50%; width: 0; z-index: 2; display: none; pointer-events: none; }
+    #split::before { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: rgba(255,255,255,.85); box-shadow: 0 0 8px rgba(0,0,0,.6); }
+    #splitGrip { position: absolute; top: 50%; left: -16px; width: 32px; height: 32px; margin-top: -16px; border-radius: 50%; background: #fff; color: #111;
+                 display: flex; align-items: center; justify-content: center; font-size: 16px; cursor: ew-resize; pointer-events: auto; box-shadow: 0 2px 10px rgba(0,0,0,.5); touch-action: none; }
+    #splitL, #splitR { position: absolute; top: 14px; padding: 4px 9px; border-radius: 6px; background: rgba(0,0,0,.55); color: #fff; font-size: 11px; white-space: nowrap; }
+    #splitL { right: 12px; } #splitR { left: 12px; }
   </style>
   <!-- same local copies of three + spark that your main site uses -->
   <script type="importmap">
@@ -44,16 +34,18 @@
 </head>
 <body>
   <div id="status">loading splat…</div>
-  <div id="hud">
-    <b>R</b> replay the reveal &nbsp; <b>H</b> settings<br />
-    drag to look, WASD to fly
-  </div>
-  <button id="gear" title="Settings (H)">⚙</button>
-  <div id="panel"></div>
+  <div id="photo"></div>
+  <div id="split"><div id="splitL">Original</div><div id="splitR"></div><div id="splitGrip">⇆</div></div>
 
+<link rel="stylesheet" href="vendor/dialkit/styles.css">
+<style>.dialkit-root, .dialkit-root * { --dial-backdrop-blur: 0px; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+  /* Copy prompt and New version sit at the bottom of the panel */
+  .dialkit-folder-root{display:flex !important;flex-direction:column} .dialkit-folder-root>.dialkit-panel-header{display:contents} .dialkit-folder-root>.dialkit-panel-header>.dialkit-folder-header-top{order:1} .dialkit-folder-root>.dialkit-folder-content{order:2} .dialkit-folder-root>.dialkit-panel-header>.dialkit-panel-toolbar{order:3;margin-top:8px} .dialkit-folder-root>.dialkit-folder-content>.dialkit-folder-inner{display:flex;flex-direction:column} .dialkit-folder-root .dialkit-versions{order:99}
+</style>
+<script src="vendor/dialkit/browser.global.js"></script>
 <script type="module">
 import * as THREE from "three";
-import { SparkRenderer, SparkControls, SplatMesh, dyno } from "@sparkjsdev/spark";
+import { SparkRenderer, SplatMesh, dyno } from "@sparkjsdev/spark";
 
 // ---- defaults (every one of these is also a slider in the ⚙ panel) -------------------------
 const params = new URLSearchParams(location.search);
@@ -64,32 +56,55 @@ const MAX_POINTS = 64;                 // how many places it remembers (compile-
 const DEFAULTS = {
   mode: 0,           // 0 = one-time reveal that plays across the whole house · 1 = explore (reveals around you as you move)
   revealSeconds: 14, // reveal mode: how long the full reveal takes
+  startDelay: 0,     // reveal mode: milliseconds to wait before the reveal starts
+  skipStart: 15,     // reveal mode: % of the slow ease-in to skip, so things show up straight away
   style: 5,          // 0 fade · 1 dissolve · 2 grow · 3 rise · 4 scatter · 5 dots, then fill in
   easing: 1,         // 0 ease out · 1 ease in-out · 2 linear
-  radius: 11,        // % of the house size (explore mode; also sets edge softness / wobble / travel scale)
-  softness: 0.3,     // edge width, x radius
+  radius: 10,        // % of the house size (explore mode; also sets edge softness / wobble / travel scale)
+  softness: 1.5,     // edge width, x radius
   noise: 0.6,        // edge wobble, x radius
-  duration: 1.3,     // explore mode: seconds for one reveal to settle
-  noDelay: 0.3,      // explore mode: one dial that cuts the lag
-  lookahead: 1,      // explore mode: plant reveals this far in front of you, x radius
-  headStart: 0.8,    // explore mode: skip this much of the start of each reveal
-  spacing: 0.2,      // explore mode: distance between reveal points, x radius
-  dotSpacing: 6,     // style 5: the first dots are 1 in N of the splats (sparse skeleton appears first)
-  dotSize: 1.2,      // style 5: dot size
-  fillDelay: 0.25,   // style 5: how far behind the dots the fill follows, as a share of the reveal (0 = right on top of them, instantly final)
+  duration: 1,     // explore mode: seconds for one reveal to settle
+  noDelay: 0.05,      // explore mode: one dial that cuts the lag
+  lookahead: 1.45,      // explore mode: plant reveals this far in front of you, x radius
+  headStart: 0.4,    // explore mode: skip this much of the start of each reveal
+  spacing: 0,      // explore mode: distance between reveal points, x radius
+  dotSpacing: 3.5,     // style 5: the first dots are 1 in N of the splats (sparse skeleton appears first)
+  dotSize: 0.4,      // style 5: dot size
+  fillDelay: 0.1,   // style 5: how far behind the dots the fill follows, as a share of the reveal (0 = right on top of them, instantly final)
   roundness: 1,      // 0 = splats keep their real (often stretched) shape while appearing · 1 = they appear as round dots
   motion: 2,         // how far splats travel in "rise" / "scatter", x radius
   glow: 2.5,         // brightness of the warm edge
-  glowColor: "#ffdf00",
-  look: 0,           // 0 normal · 1 x-ray · 2 silhouette · 3 blueprint · 4 height map · 5 ink on paper · 6 points
-  lookOpacity: 0.18, // x-ray / blueprint: how see-through the building is
-  pointSize: 1,      // points look: dot size
-  pointSpacing: 1,   // points look: 1 = every point, 4 = a quarter of them (sparser, more spread out)
+  glowColor: "#ffffff",
+  look: 0,           // 0 normal · 1 x-ray · 2 silhouette · 3 blueprint · 4 ink on paper · 5 points
+  compare: false,    // split screen: left = the original, right = the chosen look / effects
+  splitPos: 0.5,     // where the split sits (share of the screen width)
+  lookBright: 1,     // x-ray / blueprint: brightness boost, so a very see-through look is still easy to read
+  lookOpacity: 0.02, // x-ray / blueprint: how see-through the building is
+  pointSize: 0.2,      // points look: dot size
+  pointSpacing: 16,   // points look: 1 = every point, 4 = a quarter of them (sparser, more spread out)
   pointAuto: true,   // points look: grow the dots as spacing increases so the surface stays covered
   tintA: "#0a4a7a",  // look colour A (x-ray shadows, silhouette fill, height low ...)
   tintB: "#bff6ff",  // look colour B (x-ray highlights, height high ...)
   bg: "#0b0b0c",     // page background
   all: false,        // show the whole house
+  groundLock: true,  // stop the camera going through the ground
+  origin: 0,         // reveal mode: 0 spreads from where you start · 1 follows the walkway route
+  scanDir: 0,        // scan-line style: 0 floor to roof · 1 roof to floor · 2 front to back
+  fog: 0,            // fog of memory: 0 = off, 1 = thick haze close to you
+  fogColor: "#b9b2a6",
+  photo: 0,          // old photograph: sepia + grain + vignette
+  todOn: false,      // time of day on / off (off = the scene exactly as captured)
+  tod: 0.5,          // 0 = as captured · 0.5 = golden hour · 1 = night
+  torch: 0,          // dark scene lit only around you (0 = off)
+  torchRadius: 14,   // % of the house size
+  dust: 0,           // parts farther than this (% of house size) break into drifting dust; 0 = off
+  breathe: 0,        // gentle life-like movement
+  clickHold: false, // true = click effects stay until you press R or refresh; false = they play once and fade away
+  clickFx: 1,        // what a click (or the F key) does to the scene: 0 off, 1 ripple, 2 shockwave, 3 twist ...
+  clickAmp: 1,       // strength
+  clickSize: 30,     // reach, % of the house size
+  clickDur: 3,       // seconds the effect lasts
+  clickDist: 12,     // how far in front of you the click lands, % of the house size
 };
 // choosing a look in the panel loads these colours/values (you can still tweak them afterwards)
 const LOOKS = {
@@ -97,14 +112,13 @@ const LOOKS = {
   1: { tintA: "#0a4a7a", tintB: "#bff6ff", bg: "#04070b", lookOpacity: 0.18 },
   2: { tintA: "#111114", bg: "#f1eee7" },
   3: { tintA: "#4f8cff", tintB: "#ffffff", bg: "#0b2a5c", lookOpacity: 0.10 },
-  4: { tintA: "#2b3a8f", tintB: "#ffd36b", bg: "#0b0b0c" },
-  5: { tintA: "#1c1b1a", bg: "#efe9dc" },
-  6: { bg: "#0b0b0c", pointSize: 1, pointSpacing: 1 },
+  4: { tintA: "#1c1b1a", bg: "#efe9dc" },
+  5: { bg: "#0b0b0c", pointSize: 1, pointSpacing: 1 },
 };
-const LOOK_KEYS = ["look", "lookOpacity", "pointSize", "pointSpacing", "pointAuto", "tintA", "tintB", "bg"];
+const LOOK_KEYS = ["compare", "splitPos", "lookBright", "todOn", "fog", "fogColor", "photo", "tod", "torch", "torchRadius", "dust", "breathe", "clickHold", "clickFx", "clickAmp", "clickSize", "clickDur", "clickDist", "look", "lookOpacity", "pointSize", "pointSpacing", "pointAuto", "tintA", "tintB", "bg"];
 // ---------------------------------------------------------------------------------------------
 
-const STORE = "china26-reveal-settings-v8";
+const STORE = "china26-reveal-settings-v22";
 const S = { ...DEFAULTS };
 try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || "{}")); } catch {}
 if (params.has("all")) S.all = true;
@@ -122,7 +136,63 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 1
 scene.add(camera);
 const spark = new SparkRenderer({ renderer });
 scene.add(spark);
-const controls = new SparkControls({ canvas: renderer.domElement });
+// ---- controls: the same as the main page --------------------------------------------------------
+// W A S D move · Q / E down / up · Shift = 3x speed · scroll = speed · drag with ANY mouse button (left, middle, right) = look around
+const isTyping = (t) => !!t?.closest?.("textarea,select,input[type=text],input[type=number],input[type=search]");
+const keys = new Set();
+const vel = new THREE.Vector3();
+const lookEuler = new THREE.Euler(0, 0, 0, "YXZ");
+let speedMul = 1;
+const FLY_KEYS = ["w", "a", "s", "d", "q", "e"];
+const canvasEl = renderer.domElement;
+let lookDrag = null;
+canvasEl.addEventListener("pointerdown", (e) => {
+  if (e.target !== canvasEl) return;
+  e.preventDefault();                                  // middle click would otherwise start browser auto-scroll
+  lookDrag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), touch: e.pointerType === "touch" };
+  try { canvasEl.setPointerCapture(e.pointerId); } catch {}
+});
+canvasEl.addEventListener("pointermove", (e) => {
+  if (!lookDrag) return;
+  const sens = lookDrag.touch ? 0.0042 : 0.003;
+  lookEuler.setFromQuaternion(camera.quaternion, "YXZ");
+  lookEuler.y -= (e.clientX - lookDrag.x) * sens;
+  lookEuler.x = Math.max(-1.5, Math.min(1.5, lookEuler.x - (e.clientY - lookDrag.y) * sens));
+  lookEuler.z = 0;
+  camera.quaternion.setFromEuler(lookEuler);
+  lookDrag.x = e.clientX; lookDrag.y = e.clientY;
+});
+const endLook = (e) => {
+  // a quick click that didn't turn the view sends a ripple through the scene
+  if (e && e.type === "pointerup" && lookDrag && e.button === 0 && performance.now() - lookDrag.t < 350 && Math.hypot(e.clientX - lookDrag.sx, e.clientY - lookDrag.sy) < 4) fireRipple(e.clientX, e.clientY);
+  lookDrag = null;
+};
+canvasEl.addEventListener("pointerup", endLook);
+canvasEl.addEventListener("pointercancel", endLook);
+canvasEl.addEventListener("auxclick", (e) => e.preventDefault());
+canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
+canvasEl.addEventListener("wheel", (e) => { e.preventDefault(); speedMul = Math.max(0.05, Math.min(40, speedMul * Math.pow(1.0015, -e.deltaY))); }, { passive: false });
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+  const k = e.key.toLowerCase();
+  if (FLY_KEYS.includes(k) || k === "shift") keys.add(k);
+});
+addEventListener("keyup", (e) => { keys.delete(e.key.toLowerCase()); });
+function updateControls(dt) {
+  const s = (diag / 26) * speedMul * (keys.has("shift") ? 3 : 1);
+  const wish = new THREE.Vector3();
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+  if (keys.has("w")) wish.add(fwd);
+  if (keys.has("s")) wish.sub(fwd);
+  if (keys.has("d")) wish.add(right);
+  if (keys.has("a")) wish.sub(right);
+  if (keys.has("e")) wish.y += 1;
+  if (keys.has("q")) wish.y -= 1;
+  if (wish.lengthSq() > 0) wish.normalize().multiplyScalar(s);
+  vel.lerp(wish, 1 - Math.exp(-dt * 10));
+  camera.position.addScaledVector(vel, dt);
+}
 
 // ---- stop the camera moving on its own ------------------------------------------------------
 // 1) Spark reads the first connected game controller. Any joystick / wheel / pad whose stick doesn't rest at
@@ -132,14 +202,14 @@ if (!params.has("gamepad")) {
 }
 // 2) A key whose "released" event never arrives (Alt-Tab, Cmd/Ctrl shortcuts, an open dropdown, a clicked panel)
 //    keeps flying you forever. Clear the pressed-key list in those situations.
-const releaseKeys = () => { const m = controls.fpsMovement; if (m) { m.keycode = {}; m.keydown = {}; } };
+const releaseKeys = () => { keys.clear(); };
 let lastKeyEvent = performance.now();
 addEventListener("blur", releaseKeys);
 document.addEventListener("visibilitychange", releaseKeys);
-document.addEventListener("pointerdown", (e) => { if (e.target.closest?.("#panel,#gear")) releaseKeys(); }, true);
+document.addEventListener("pointerdown", (e) => { if (e.target.closest?.(".dialkit-root")) releaseKeys(); }, true);
 document.addEventListener("keydown", (e) => {
   lastKeyEvent = performance.now();
-  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input,select,textarea")) setTimeout(releaseKeys, 0);
+  if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) setTimeout(releaseKeys, 0);
 }, true);
 document.addEventListener("keyup", (e) => {
   lastKeyEvent = performance.now();
@@ -160,6 +230,12 @@ const uHead   = dyno.dynoFloat(0);
 const uRound  = dyno.dynoFloat(1);
 const uLook   = dyno.dynoInt(0);
 const uLookOp = dyno.dynoFloat(0.2);
+const uLookBr = dyno.dynoFloat(1);
+const uSplitOn = dyno.dynoInt(0);
+const uSplitX = dyno.dynoFloat(0);
+const uCamR = dyno.dynoVec3(new THREE.Vector3(1, 0, 0));
+const uCamF = dyno.dynoVec3(new THREE.Vector3(0, 0, -1));
+const uTanX = dyno.dynoFloat(1);
 const uPointSz= dyno.dynoFloat(0.01);
 const uPointKeep = dyno.dynoFloat(1);
 const uDotKeep = dyno.dynoFloat(0.2);
@@ -175,11 +251,47 @@ const uEase   = dyno.dynoInt(0);
 const uAll    = dyno.dynoInt(0);
 const uGlow   = dyno.dynoVec3(new THREE.Vector3(1, 0.72, 0.4));
 const uUp     = dyno.dynoVec3(new THREE.Vector3(0, 1, 0));
+const uFogD   = dyno.dynoFloat(0);
+const uFogCol = dyno.dynoVec3(new THREE.Vector3(0.7, 0.68, 0.65));
+const uPhoto  = dyno.dynoFloat(0);
+const uTod    = dyno.dynoFloat(0);
+const uTorch  = dyno.dynoFloat(0);
+const uTorchR = dyno.dynoFloat(1);
+const uDust   = dyno.dynoFloat(0);
+const uBreathe= dyno.dynoFloat(0);
+const uUnit   = dyno.dynoFloat(1);
+const uScanDir = dyno.dynoVec3(new THREE.Vector3(0, 1, 0));
+const uScanLo = dyno.dynoFloat(0);
+const uScanSpan = dyno.dynoFloat(1);
+const uClickFx = dyno.dynoInt(1);
+const uClickAmp = dyno.dynoFloat(1);
+const uClickR = dyno.dynoFloat(1);
+const uClickDur = dyno.dynoFloat(3);
+const uClickHold = dyno.dynoInt(1);
+const NRIP = 4;
+const uRip = Array.from({ length: NRIP }, () => dyno.dynoVec4(new THREE.Vector4(0, 0, 0, FAR_PAST)));
 const uPts    = Array.from({ length: MAX_POINTS }, () => dyno.dynoVec4(new THREE.Vector4(0, 0, 0, FAR_PAST)));
 
 const inTypes = { gsplat: dyno.Gsplat, now: "float", speed: "float", R: "float", band: "float", jitter: "float",
                   glowAmt: "float", motion: "float", head: "float", round: "float", look: "int", lookOp: "float", pointSz: "float", pointKeep: "float", dotKeep: "float", cam: "vec3", fillStart: "float", dotSz: "float", hMin: "float", hSpan: "float", tA: "vec3", tB: "vec3", style: "int", ease: "int", all: "int", glow: "vec3", up: "vec3" };
 uPts.forEach((_, i) => { inTypes["p" + i] = "vec4"; });
+Object.assign(inTypes, { clickHold: "int", clickFx: "int", clickAmp: "float", clickR: "float", clickDur: "float", splitOn: "int", splitX: "float", camR: "vec3", camF: "vec3", tanX: "float", lookBr: "float", fogD: "float", fogCol: "vec3", photo: "float", tod: "float", torch: "float", torchR: "float", dust: "float", breathe: "float", unit: "float", scanDir: "vec3", scanLo: "float", scanSpan: "float" });
+uRip.forEach((_, i) => { inTypes["rp" + i] = "vec4"; });
+
+// Only the effects that are switched on go into the shader: a smaller shader compiles faster and runs lighter every frame.
+let feat = {};
+let modSig = "";
+function featOf() {
+  const routeOn = S.mode === 0 && S.origin === 1 && routePts.length > 0;
+  return {
+    npts: (S.mode === 0 && !routeOn) ? 1 : MAX_POINTS,
+    dots: S.style === 5 || S.style === 8,
+    look: S.look !== 0, photo: S.photo > 0, tod: S.todOn, fog: S.fog > 0, torch: S.torch > 0, dust: S.dust > 0, breathe: S.breathe > 0,
+    fx: S.clickFx,
+  };
+}
+const featSig = () => JSON.stringify(featOf());
+function ensureModifier() { if (!modifierOn || featSig() !== modSig) attachModifier(); }
 
 const revealShader = new dyno.Dyno({
   inTypes,
@@ -199,7 +311,8 @@ const revealShader = new dyno.Dyno({
     `),
   ],
   statements: ({ inputs, outputs }) => {
-    const loop = uPts.map((_, i) => `
+    const F = feat;
+    const loop = uPts.slice(0, F.npts).map((_, i) => `
       {
         vec4 s = ${inputs["p" + i]};
         if (s.w > -1.0e5) {
@@ -209,28 +322,133 @@ const revealShader = new dyno.Dyno({
           else if (${inputs.ease} == 1) { e = a * a * (3.0 - 2.0 * a); }          // ease in-out
           else                          { e = a; }                                // linear
           float front = e * (${inputs.R} + ${inputs.band});
-          float hi = smoothstep(front - ${inputs.band}, front, distance(c, s.xyz) + n * ${inputs.jitter});
+          float hi = smoothstep(front - ${inputs.band}, front, (scanLike ? pDist : distance(c, s.xyz)) + n * ${inputs.jitter});
           h = min(h, hi);
-          if (${inputs.style} == 5) {
+${F.dots ? `
+          if (${inputs.style} == 5 || ${inputs.style} == 8) {
             float aD = clamp(a / max(1.0 - ${inputs.fillStart}, 0.01), 0.0, 1.0);                                     // dots wave
             float aF = clamp((a - ${inputs.fillStart}) / max(1.0 - ${inputs.fillStart}, 0.01), 0.0, 1.0);  // fill wave: same speed, starts later (0 = right on top of the dots)
             float fD = easeSel(aD, ${inputs.ease}) * (${inputs.R} + ${inputs.band});
             float fF = easeSel(aF, ${inputs.ease}) * (${inputs.R} + ${inputs.band});
-            float dd = distance(c, s.xyz) + n * ${inputs.jitter};
+            float dd = (scanLike ? pDist : distance(c, s.xyz)) + n * ${inputs.jitter};
             hD = min(hD, smoothstep(fD - ${inputs.band}, fD, dd));
             hF = min(hF, smoothstep(fF - ${inputs.band}, fF, dd));
           }
+`: ""}
         }
       }`).join("\n");
+
+    const fxCode = {
+      1: `                                      // RIPPLE: a ring travels outward
+                float ring = exp(-pow((d - u * R) / (R * 0.08 + ${inputs.unit} * 0.01), 2.0)) * smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.35, 1.0, u));   // grows out to the reach, eases in at the start and fades to nothing by the end
+                dl = dir * ring * ${inputs.unit} * 0.012 * amp;
+                qf.rgb += ${inputs.glow} * ring * 0.7;
+                if (hold) {                                       // kept: waves keep rolling out from the spot
+                  float sw = sin(d / (${inputs.unit} * 0.04) - age * 5.0) * exp(-d / R) * clamp(age, 0.0, 1.0);
+                  dl += dir * sw * ${inputs.unit} * 0.01 * amp;
+                  qf.rgb += ${inputs.glow} * (0.5 + 0.5 * sw) * 0.15 * exp(-d / R);
+                }
+`,
+      2: `                               // SHOCKWAVE: a thick wave shoves everything outward
+                float ring = exp(-pow((d - u * R * 2.5) / (R * 0.35), 2.0)) * (1.0 - u);
+                dl = dir * ring * R * 0.5 * amp;
+                qf.rgb += ${inputs.glow} * ring * 0.5;
+                if (hold) dl += dir * fall * R * 0.35 * amp * smoothstep(0.0, 0.5, u);   // kept: everything stays shoved outward
+`,
+      3: `                               // TWIST: the scene swirls around the click, then unwinds
+                float ang = amp * 3.0 * env * (1.0 - smoothstep(0.0, R * 2.0, d));
+                float cs = cos(ang), sn = sin(ang);
+                float hh = dot(rel, ${inputs.up});
+                vec3 perp = rel - ${inputs.up} * hh;
+                dl = (perp * cs + cross(${inputs.up}, perp) * sn) - perp;
+`,
+      4: `                               // BLACK HOLE: everything nearby is sucked in
+                float pull = clamp(fall * env * 0.9 * amp, 0.0, 0.95);
+                dl = -rel * pull;
+                ${outputs.gsplat}.scales *= 1.0 - 0.5 * pull;
+`,
+      5: `                               // EXPLODE & REFORM: splats fly apart, then come home
+                float fe = 1.0 - smoothstep(0.0, R * 2.0, d);
+                vec3 rnd = vec3(hash13(c * 2.3), hash13(c * 5.1 + 1.0), hash13(c * 3.7 + 2.0)) - 0.5;
+                dl = (dir + rnd * 0.8) * (0.3 + hash13(c * 1.9)) * R * amp * env * fe;
+`,
+      6: `                               // JELLY: the space wobbles like jelly
+                float wv = sin(d / R * 9.0 - age * 9.0) * exp(-u * (hold ? 0.3 : 2.5)) * fall;
+                dl = dir * wv * R * 0.15 * amp;
+                ${outputs.gsplat}.scales *= 1.0 + 0.3 * wv;
+`,
+      7: `                               // GLITCH (Spider-Verse): misregistered cyan / magenta double image, stepped "on twos" jitter, toon colours, comic dots
+                float tq = floor(age * 12.0);                     // the effect updates ~12 times a second, like animation on twos
+                float side = step(0.5, hash13(c * 6.1));          // half the splats form the cyan copy, half the magenta copy
+                vec3 hv = normalize(cross(${inputs.up}, ${inputs.camF}) + vec3(1.0e-4));
+                float on = env * (0.25 + fall);
+                float slice = floor(dot(c, ${inputs.up}) / (R * 0.05));
+                float rnd = hash13(vec3(slice, tq, 3.0));
+                float jit = hash13(vec3(tq, 1.7, 2.3)) - 0.5;
+                dl = hv * ((side * 2.0 - 1.0) * R * 0.05 * amp + jit * R * 0.04) * on          // the two copies slide apart and shake
+                   + hv * (rnd - 0.5) * step(0.75, rnd) * R * 0.45 * amp * on;                   // occasional torn slices
+                vec3 pq = floor(qf.rgb * 4.0 + 0.5) / 4.0;                                       // posterised, cel-shaded colours
+                vec3 tint = mix(vec3(0.05, 0.95, 1.0), vec3(1.0, 0.08, 0.65), side);
+                qf.rgb = mix(qf.rgb, mix(pq, pq * tint * 1.7 + tint * 0.12, 0.6), on * 0.9);
+                ${outputs.gsplat}.scales *= mix(1.0, 0.45, on * 0.8);                            // chunky comic-print dots
+`,
+      8: `                               // MELT: everything near drips downward
+                float m = fall * env;
+                dl = -${inputs.up} * m * R * 0.9 * amp * (0.2 + hash13(c * 5.0));
+                qf.a *= 1.0 - 0.4 * m;
+`,
+      9: `                               // INVERT WAVE: a ring flips the colours to negative
+                float ring = hold ? smoothstep(u * R * 3.0, u * R * 3.0 - R * 0.3, d) : exp(-pow((d - u * R * 3.0) / (R * 0.3), 2.0));
+                qf.rgb = mix(qf.rgb, vec3(1.0) - qf.rgb, clamp(ring * amp, 0.0, 1.0));
+`,
+      10: `                              // VOXEL WAVE: a wave turns the scene into blocks
+                float inside = smoothstep(u * R * 3.0, u * R * 3.0 - R * 0.4, d) * env;
+                float g = R * 0.12;
+                vec3 snap = (floor(c / g) + 0.5) * g;
+                dl = (snap - c) * inside;
+                ${outputs.gsplat}.scales = mix(${outputs.gsplat}.scales, vec3(g * 0.55), inside);
+`,
+      11: `                              // BULGE: a lens magnifies the spot you clicked
+                dl = rel * (1.6 * amp * fall * env);
+
+`,
+    };
+    const ripCode = (F.fx > 0 ? uRip : []).map((_, i) => `
+          {
+            vec4 rp = ${inputs["rp" + i]};
+            float age = ${inputs.now} - rp.w;
+            bool hold = ${inputs.clickHold} == 1;
+            if (rp.w > -1.0e5 && age > 0.0 && (hold || age < ${inputs.clickDur})) {
+              float u = min(age / ${inputs.clickDur}, 1.0);
+              float env = sin(3.14159 * (hold ? min(u, 0.5) : u));   // 0 -> 1 -> 0, or 0 -> 1 and then stays (hold)
+              vec3 rel = c - rp.xyz;
+              float d = length(rel);
+              vec3 dir = rel / max(d, 1.0e-5);
+              float R = ${inputs.clickR};
+              float amp = ${inputs.clickAmp};
+              float fall = 1.0 - smoothstep(0.0, R, d);           // strongest at the click, fading out to R
+              vec3 dl = vec3(0.0);
+              int fx = ${inputs.clickFx};
+${fxCode[F.fx] ?? ""}
+              ${outputs.gsplat}.center += dl;
+            }
+          }`).join("\n");
     return dyno.unindentLines(`
       ${outputs.gsplat} = ${inputs.gsplat};
       vec3 c = ${inputs.gsplat}.center;
       float n = hash13(c * 4.0);
+      float pU = clamp((dot(c, ${inputs.scanDir}) - ${inputs.scanLo}) / max(${inputs.scanSpan}, 1.0e-4), 0.0, 1.0);
+      vec3 vc = c - ${inputs.cam};
+      float zc = max(dot(vc, ${inputs.camF}), 1.0e-3);
+      float ndcX = dot(vc, ${inputs.camR}) / (zc * ${inputs.tanX});
+      bool modSide = (${inputs.splitOn} == 0) || (ndcX > ${inputs.splitX});   // compare mode: the left of the split stays original
+      bool scanLike = (${inputs.style} == 6 || ${inputs.style} == 7);
+      float pDist = (${inputs.style} == 7 ? pU * 0.85 + n * 0.15 : pU) * ${inputs.R} * 0.92;
       float h = 1.0;
       float hD = 1.0;
       float hF = 1.0;
       ${loop}
-      if (${inputs.style} == 5) { h = hD; }        // style 5: visibility follows the dots wave
+      if (${inputs.style} == 5 || ${inputs.style} == 8) { h = hD; }        // style 5: visibility follows the dots wave
       h = h * h * (3.0 - 2.0 * h);               // smooth the edge a second time
       float hFs = hF * hF * (3.0 - 2.0 * hF);
       if (${inputs.all} == 1) { h = 0.0; hFs = 0.0; }
@@ -280,12 +498,24 @@ const revealShader = new dyno.Dyno({
                          s0d.z >= mxd ? tLate : (s0d.z <= mnd ? tEarly : tMid));
           float dsz = ${inputs.dotSz} * distance(c, ${inputs.cam});   // dots stay the same size on screen, near or far
           ${outputs.gsplat}.scales = mix(vec3(dsz), s0d, tt);
+        } else if (${inputs.style} == 6) {        // SCAN LINE: a plane sweeps through the house and splats appear as it passes
+          ${outputs.gsplat}.rgba.a *= smoothstep(0.0, 0.2, k);
+        } else if (${inputs.style} == 7) {        // TIME-LAPSE BUILD: grows from the bottom up, splats rising into place
+          ${outputs.gsplat}.center -= ${inputs.up} * (${inputs.motion} * 0.6 * h);
+          ${outputs.gsplat}.scales *= 0.4 + 0.6 * smoothstep(0.0, 0.6, k);
+          ${outputs.gsplat}.rgba.a *= smoothstep(0.0, 0.5, k);
+        } else if (${inputs.style} == 8) {        // INK SPREADING: appears as a grey sketch, then colour bleeds in behind it
+          vec4 q8 = ${outputs.gsplat}.rgba;
+          float l8 = dot(q8.rgb, vec3(0.299, 0.587, 0.114));
+          q8.rgb = mix(vec3(l8) * 0.9, q8.rgb, 1.0 - hFs);
+          q8.a *= smoothstep(0.0, 0.35, k);
+          ${outputs.gsplat}.rgba = q8;
         } else {                                  // SCATTER: splats drift in from random directions
           vec3 dir = vec3(hash13(c * 7.1), hash13(c * 3.7 + 1.0), hash13(c * 5.3 + 2.0)) - 0.5;
           ${outputs.gsplat}.center += dir * 2.0 * ${inputs.motion} * h;
           ${outputs.gsplat}.rgba.a *= smoothstep(0.0, 0.6, k);
         }
-        if (${inputs.look} != 0) {
+        if (${F.look ? `${inputs.look} != 0` : "false"} && modSide) {
           vec4 q = ${outputs.gsplat}.rgba;
           float a0 = ${inputs.gsplat}.rgba.a;                     // the splat's original opacity
           float ratio = clamp(q.a / max(a0, 1.0e-4), 0.0, 1.0);   // how far through the reveal this splat is
@@ -295,19 +525,16 @@ const revealShader = new dyno.Dyno({
           float mn2 = min(min(s0.x, s0.y), s0.z);
           float edge = smoothstep(2.0, 8.0, mx2 / max(mn2, 1.0e-6));   // stretched splats = edges / surfaces
           if (${inputs.look} == 1) {                // X-RAY: see-through, cool tint by brightness
-            q.rgb = mix(${inputs.tA}, ${inputs.tB}, smoothstep(0.1, 0.9, lum));
+            q.rgb = mix(${inputs.tA}, ${inputs.tB}, smoothstep(0.1, 0.9, lum)) * ${inputs.lookBr};
             q.a *= ${inputs.lookOp};
           } else if (${inputs.look} == 2) {         // SILHOUETTE: flat solid shape
             q.rgb = ${inputs.tA};
             q.a = smoothstep(0.03, 0.25, a0) * ratio;
             ${outputs.gsplat}.scales = s0 * 1.25;
           } else if (${inputs.look} == 3) {         // BLUEPRINT: faint body, bright edges
-            q.rgb = mix(${inputs.tA}, ${inputs.tB}, edge);
+            q.rgb = mix(${inputs.tA}, ${inputs.tB}, edge) * ${inputs.lookBr};
             q.a *= mix(${inputs.lookOp}, 1.0, edge);
-          } else if (${inputs.look} == 4) {         // HEIGHT MAP: colour by height
-            float ht = clamp((dot(c, ${inputs.up}) - ${inputs.hMin}) / max(${inputs.hSpan}, 1.0e-4), 0.0, 1.0);
-            q.rgb = mix(${inputs.tA}, ${inputs.tB}, ht) * (0.45 + 0.9 * lum);
-          } else if (${inputs.look} == 5) {         // INK ON PAPER
+          } else if (${inputs.look} == 4) {         // INK ON PAPER
             q.rgb = ${inputs.tA} * (0.35 + 0.65 * lum);
             q.a *= 0.9;
           } else {                                   // POINTS: every splat becomes a small round dot
@@ -317,6 +544,51 @@ const revealShader = new dyno.Dyno({
           }
           ${outputs.gsplat}.rgba = q;
         }
+        // ---- optional effects (each is off at 0) ----
+        if (modSide) {
+          vec4 qf = ${outputs.gsplat}.rgba;
+          float dcam = distance(c, ${inputs.cam});
+          if (${F.photo ? `${inputs.photo} > 0.0` : "false"}) {              // OLD PHOTOGRAPH grade
+            float lp = dot(qf.rgb, vec3(0.299, 0.587, 0.114));
+            vec3 sep = vec3(lp) * vec3(1.08, 0.86, 0.62) * 0.95 + 0.03;
+            qf.rgb = mix(qf.rgb, sep, ${inputs.photo});
+          }
+          if (${F.tod ? `${inputs.tod} > 0.0` : "false"}) {                // DAY TO DUSK TO NIGHT
+            float lt = dot(qf.rgb, vec3(0.299, 0.587, 0.114));
+            float ta = clamp(${inputs.tod} * 2.0, 0.0, 1.0);
+            float tb = clamp(${inputs.tod} * 2.0 - 1.0, 0.0, 1.0);
+            vec3 gold = qf.rgb * vec3(1.25, 0.9, 0.6);
+            vec3 nite = vec3(lt) * vec3(0.25, 0.38, 0.8) * 0.8 + qf.rgb * vec3(0.04, 0.07, 0.15);
+            qf.rgb = mix(mix(qf.rgb, gold, ta), nite, tb);
+          }
+          if (${F.fog ? `${inputs.fogD} > 0.0` : "false"}) {               // FOG OF MEMORY: far parts dissolve into haze
+            float f = 1.0 - exp(-pow(dcam / ${inputs.fogD}, 1.6));
+            qf.rgb = mix(qf.rgb, ${inputs.fogCol}, f * 0.85);
+            qf.a *= 1.0 - 0.35 * f;
+          }
+          if (${F.torch ? `${inputs.torch} > 0.0` : "false"}) {              // TORCH: dark except around you
+            float lt2 = 1.0 / (1.0 + pow(dcam / ${inputs.torchR}, 2.0));
+            lt2 = smoothstep(0.0, 1.0, lt2);
+            float fl = 1.0 + 0.05 * sin(${inputs.now} * 17.0) * sin(${inputs.now} * 5.3);
+            qf.rgb *= mix(1.0 - 0.96 * ${inputs.torch}, 1.0 + 0.25 * ${inputs.torch}, lt2) * fl;
+            qf.rgb *= mix(vec3(1.0), vec3(1.12, 0.95, 0.78), lt2 * ${inputs.torch});
+          }
+          if (${F.dust ? `${inputs.dust} > 0.0` : "false"}) {               // DUST: parts far from you break into drifting particles
+            float g = smoothstep(${inputs.dust}, ${inputs.dust} * 1.6, dcam);
+            vec3 dr = vec3(hash13(c * 7.1), hash13(c * 3.7 + 1.0), hash13(c * 5.3 + 2.0)) - 0.5;
+            float ph = ${inputs.now} * 0.35 + n * 6.2831;
+            ${outputs.gsplat}.center += (dr * 2.0 + vec3(sin(ph), cos(ph * 0.8), sin(ph * 1.3)) * 0.4) * ${inputs.dust} * 0.35 * g;
+            ${outputs.gsplat}.scales *= mix(1.0, 0.12, g);
+            qf.a *= mix(1.0, step(hash13(c * 9.7), 0.35) * 0.85, smoothstep(0.3, 1.0, g));
+          }
+          if (${F.breathe ? `${inputs.breathe} > 0.0` : "false"}) {            // BREATHING: slow, tiny drift
+            float pb = ${inputs.now} * 0.9 + n * 6.2831;
+            ${outputs.gsplat}.center += vec3(sin(pb), cos(pb * 1.3), sin(pb * 0.7 + 1.0)) * ${inputs.breathe} * 0.0009 * ${inputs.unit};
+            ${outputs.gsplat}.scales *= 1.0 + 0.06 * ${inputs.breathe} * sin(pb * 1.1);
+          }
+          ${ripCode}
+          ${outputs.gsplat}.rgba = qf;
+        }
         ${outputs.gsplat}.rgba.rgb += ${inputs.glow} * (h * (1.0 - h) * 4.0 * ${inputs.glowAmt});
       }
     `);
@@ -324,6 +596,7 @@ const revealShader = new dyno.Dyno({
 });
 
 // ---- state --------------------------------------------------------------------------------
+let floorSamp = null;
 let mesh, diag = 10, radius = 1, spacing = 0.3, reach = 1, modifierOn = false;
 const boxLo = new THREE.Vector3(), boxHi = new THREE.Vector3();
 const meshQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(
@@ -332,6 +605,10 @@ const meshQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(
 const meshQinv = meshQ.clone().invert();
 
 const points = [];            // { pos: Vector3, t: number }
+let routePts = [];            // the authored walkway, in splat-file space
+const startFwd = new THREE.Vector3(0, 0, -1);   // which way you face at the start, in splat-file space
+const robLo = new THREE.Vector3(), robHi = new THREE.Vector3();   // robust (percentile) extent of the house
+const ripples = [];           // { t } — the shader reads uRip
 const camObj = new THREE.Vector3();
 const fwd = new THREE.Vector3();
 function aheadPos() {
@@ -340,8 +617,24 @@ function aheadPos() {
   return camObj.clone().addScaledVector(fwd, radius * (S.lookahead + 1.5 * S.noDelay));
 }
 const lastDrop = new THREE.Vector3(Infinity, Infinity, Infinity);
-let t0 = performance.now() / 1000, dirtyUntil = 0;
-const nowSec = () => performance.now() / 1000 - t0;
+const lastCamObj = new THREE.Vector3(1e9, 0, 0), lastCamQ = new THREE.Quaternion();
+let clockT = 0, lastFrameAt = performance.now() / 1000, dirtyUntil = 0;
+const nowSec = () => clockT;   // advances per rendered frame, capped at 50 ms, so a long stall (first-time splat build) can't skip the reveal
+
+function updateScan() {
+  if (!robHi.lengthSq() && !robLo.lengthSq()) return;
+  const dir = uScanDir.value;
+  if (S.style === 7 || S.scanDir === 0) dir.copy(uUp.value);
+  else if (S.scanDir === 1) dir.copy(uUp.value).negate();
+  else dir.copy(startFwd);
+  let lo = Infinity, hi = -Infinity;
+  for (const x of [robLo.x, robHi.x]) for (const y of [robLo.y, robHi.y]) for (const z of [robLo.z, robHi.z]) {
+    const d = x * dir.x + y * dir.y + z * dir.z;
+    lo = Math.min(lo, d); hi = Math.max(hi, d);
+  }
+  const pad = (hi - lo) * 0.25;                       // the sweep starts a little before and ends a little after the house, so nothing is left out
+  uScanLo.value = lo - pad; uScanSpan.value = (hi - lo) + 2 * pad;
+}
 
 function applySettings() {
   radius = diag * S.radius / 100;
@@ -350,11 +643,20 @@ function applySettings() {
   uR.value = reveal ? reach : radius;
   uBand.value = radius * S.softness;
   uJitter.value = radius * S.noise;
-  uSpeed.value = 1 / (reveal ? S.revealSeconds : S.duration);
+  uSpeed.value = 1 / (reveal ? S.revealSeconds * (S.origin === 1 && routePts.length ? 0.6 : 1) : S.duration);
   uMotion.value = radius * S.motion;
   uRound.value = S.roundness;
   uLook.value = S.look;
   uLookOp.value = S.lookOpacity;
+  uLookBr.value = S.lookBright;
+  uClickFx.value = S.clickFx; uClickAmp.value = S.clickAmp; uClickR.value = diag * S.clickSize / 100; uClickDur.value = S.clickDur; uClickHold.value = S.clickHold ? 1 : 0;
+  uSplitOn.value = S.compare ? 1 : 0;
+  uSplitX.value = S.splitPos * 2 - 1;
+  uTanX.value = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+  { const sp = document.getElementById("split");
+    if (sp) { sp.style.display = S.compare ? "block" : "none"; sp.style.left = S.splitPos * 100 + "%";
+      const lab = document.getElementById("splitR"); const sel = document.getElementById("s_look");
+      if (lab && sel) lab.textContent = S.look ? sel.options[S.look].textContent : "Same (pick a look or effect)"; } }
   uPointSz.value = diag * 0.0012 * S.pointSize * (S.pointAuto ? Math.sqrt(S.pointSpacing) : 1);
   uPointKeep.value = 1 / S.pointSpacing;
   uDotKeep.value = 1 / S.dotSpacing;
@@ -362,9 +664,18 @@ function applySettings() {
   uFillStart.value = Math.min(0.9, S.fillDelay);
   { const a = new THREE.Color(S.tintA), b = new THREE.Color(S.tintB);
     uTA.value.set(a.r, a.g, a.b); uTB.value.set(b.r, b.g, b.b); }
-  renderer.setClearColor(new THREE.Color(S.bg), 1);
-  uHead.value = reveal ? 0 : Math.min(0.9, S.headStart + 0.4 * S.noDelay);
+  { const bgc = new THREE.Color(S.bg); bgc.multiplyScalar(1 - 0.85 * Math.max(0, (S.todOn ? S.tod : 0) * 2 - 1)); renderer.setClearColor(bgc, 1); }
+  uHead.value = reveal ? Math.min(0.9, S.skipStart / 100) : Math.min(0.9, S.headStart + 0.4 * S.noDelay);
   uGlowAmt.value = S.glow;
+  uUnit.value = diag;
+  uFogD.value = S.fog > 0 ? diag * (1.3 - 1.1 * S.fog) : 0;
+  { const fc = new THREE.Color(S.fogColor); uFogCol.value.set(fc.r, fc.g, fc.b); }
+  uPhoto.value = S.photo; uTod.value = S.todOn ? S.tod : 0; uTorch.value = S.torch;
+  uTorchR.value = diag * S.torchRadius / 100;
+  uDust.value = S.dust > 0 ? diag * S.dust / 100 : 0;
+  uBreathe.value = S.breathe;
+  { const po = document.getElementById("photo"); if (po) po.style.opacity = S.photo; }
+  updateScan();
   uStyle.value = S.style;
   uEase.value = S.easing;
   uAll.value = S.all ? 1 : 0;
@@ -398,119 +709,348 @@ function dropPoint(pos, now) {
 }
 
 function attachModifier() {
+  feat = featOf(); modSig = JSON.stringify(feat);
   mesh.objectModifier = dyno.dynoBlock({ gsplat: dyno.Gsplat }, { gsplat: dyno.Gsplat }, ({ gsplat }) => {
     const args = { gsplat, now: uNow, speed: uSpeed, R: uR, band: uBand, jitter: uJitter, glowAmt: uGlowAmt,
                    motion: uMotion, head: uHead, round: uRound, look: uLook, lookOp: uLookOp, pointSz: uPointSz, pointKeep: uPointKeep, dotKeep: uDotKeep, cam: uCam, fillStart: uFillStart, dotSz: uDotSz, hMin: uHMin, hSpan: uHSpan, tA: uTA, tB: uTB, style: uStyle, ease: uEase, all: uAll, glow: uGlow, up: uUp };
     uPts.forEach((u, i) => { args["p" + i] = u; });
+    Object.assign(args, { clickHold: uClickHold, clickFx: uClickFx, clickAmp: uClickAmp, clickR: uClickR, clickDur: uClickDur, splitOn: uSplitOn, splitX: uSplitX, camR: uCamR, camF: uCamF, tanX: uTanX, lookBr: uLookBr, fogD: uFogD, fogCol: uFogCol, photo: uPhoto, tod: uTod, torch: uTorch, torchR: uTorchR, dust: uDust, breathe: uBreathe, unit: uUnit, scanDir: uScanDir, scanLo: uScanLo, scanSpan: uScanSpan });
+    uRip.forEach((u, i) => { args["rp" + i] = u; });
     return { gsplat: revealShader.apply(args).gsplat };
   });
   mesh.updateGenerator();
   modifierOn = true;
 }
 
+const _cv = new THREE.Vector3();
 function computeReach() {
   // farthest corner of the house from where you're standing, with margin, so one reveal covers everything
   let far = 0;
   for (const x of [boxLo.x, boxHi.x]) for (const y of [boxLo.y, boxHi.y]) for (const z of [boxLo.z, boxHi.z])
     far = Math.max(far, camObj.distanceTo(new THREE.Vector3(x, y, z)));
   reach = far * 1.08;
+  if (S.mode === 0 && S.origin === 1 && routePts.length) {
+    // following the walkway: the farthest any corner of the house is from the nearest bit of the route
+    far = 0;
+    for (const x of [boxLo.x, boxHi.x]) for (const y of [boxLo.y, boxHi.y]) for (const z of [boxLo.z, boxHi.z]) {
+      let nearest = Infinity;
+      for (const p of routePts) nearest = Math.min(nearest, p.distanceTo(_cv.set(x, y, z)));
+      far = Math.max(far, nearest);
+    }
+    reach = far * 1.2;
+  }
 }
 
 function startOver() {
   points.length = 0;
   lastDrop.set(Infinity, Infinity, Infinity);
-  t0 = performance.now() / 1000;
+  clockT = S.mode === 0 ? -S.startDelay / 1000 : 0;   // a negative start = a wait before the reveal begins
   camObj.copy(camera.position).applyQuaternion(meshQinv);
   computeReach();
   applySettings();
-  if (!modifierOn) attachModifier();
-  if (S.mode === 1) dropPoint(aheadPos(), 0);
-  dropPoint(camObj, 0);
+  ensureModifier();
+  ripples.length = 0; ripCount = 0; uRip.forEach((u) => u.value.set(0, 0, 0, FAR_PAST));
+  if (S.mode === 0 && S.origin === 1 && routePts.length) {
+    // light-up path: the reveal starts at the first stop and walks along the route, lighting the house as it goes
+    const pts = [];
+    for (let i = 0; i < routePts.length; i++) {
+      pts.push(routePts[i]);
+      if (i + 1 < routePts.length) pts.push(routePts[i].clone().lerp(routePts[i + 1], 0.5));
+    }
+    const step = Math.max(1, Math.ceil(pts.length / 56));
+    const used = pts.filter((_, i) => i % step === 0);
+    const span = S.revealSeconds * 0.4;
+    used.forEach((p, i) => dropPoint(p, used.length > 1 ? (i / (used.length - 1)) * span : 0));
+    dirtyUntil = nowSec() + S.revealSeconds + 0.4;
+  } else {
+    if (S.mode === 1) dropPoint(aheadPos(), 0);
+    dropPoint(camObj, 0);
+  }
   mesh.updateVersion();
 }
 
-// ---- settings panel -----------------------------------------------------------------------
+// ---- settings panel (DialKit, plain-JS build, no Node or React) ------------------------------
+// Each entry: [settings key, label, kind, ...]  kinds: slider(min,max,step) · toggle · color · select(options)
+const PANEL = [
+  ["Compare", [
+    ["compare", "Split screen (original | look)", "toggle"],
+    ["splitPos", "Split position", "slider", 0.05, 0.95, 0.01],
+  ]],
+  ["Look", [
+    ["look", "Render mode", "select", ["Normal", "X-ray", "Silhouette", "Blueprint", "Ink on paper", "Points"]],
+    ["lookOpacity", "See-through", "slider", 0.02, 1, 0.01],
+    ["lookBright", "Brightness", "slider", 0.5, 8, 0.1],
+    ["pointSize", "Point size", "slider", 0.2, 6, 0.05],
+    ["pointSpacing", "Point spacing", "slider", 1, 16, 0.5],
+    ["pointAuto", "Auto-size dots", "toggle"],
+    ["tintA", "First colour", "color"],
+    ["tintB", "Second colour", "color"],
+    ["bg", "Background", "color"],
+  ]],
+  ["Effects", [
+    ["fog", "Fog of memory", "slider", 0, 1, 0.01],
+    ["fogColor", "Fog colour", "color"],
+    ["photo", "Old photograph", "slider", 0, 1, 0.01],
+    ["todOn", "Time of day", "toggle"],
+    ["tod", "Day, golden hour, night", "slider", 0, 1, 0.01],
+    ["torch", "Torch", "slider", 0, 1, 0.01],
+    ["torchRadius", "Torch size", "slider", 4, 40, 1],
+    ["dust", "Dust away beyond", "slider", 0, 60, 1],
+    ["breathe", "Breathing", "slider", 0, 1, 0.01],
+  ]],
+  ["On click (or press F)", [
+    ["clickFx", "Click effect", "select", ["Off", "Ripple", "Shockwave", "Twist", "Black hole", "Explode", "Jelly", "Glitch", "Melt drip", "Invert wave", "Voxel wave", "Bulge (lens)"]],
+    ["clickHold", "Stay until R or refresh", "toggle"],
+    ["clickAmp", "Strength", "slider", 0.2, 3, 0.05],
+    ["clickSize", "Reach (% of house)", "slider", 5, 80, 1],
+    ["clickDur", "Duration (seconds)", "slider", 1, 8, 0.1],
+  ]],
+  ["Reveal", [
+    ["mode", "Reveal", "select", ["Plays once", "Around you"]],
+    ["origin", "Reveal from", "select", ["Where you start", "Along the walkway route"]],
+    ["revealSeconds", "Reveal duration (s)", "slider", 2, 30, 0.5],
+    ["startDelay", "Wait before it starts (ms)", "slider", 0, 3000, 50],
+    ["skipStart", "Skip the slow start (%)", "slider", 0, 60, 1],
+    ["style", "Reveal style", "select", ["Fade", "Dissolve", "Grow", "Rise up", "Scatter in", "Dots, then fill", "Scan line", "Time-lapse", "Ink spreading"]],
+    ["scanDir", "Scan direction", "select", ["Floor to roof", "Roof to floor", "Front to back"]],
+    ["easing", "Easing", "select", ["Ease out", "Ease in-out", "Linear"]],
+  ]],
+  ["Dots, then fill in", [
+    ["dotSpacing", "Dot spacing (1 in N)", "slider", 1, 30, 0.5],
+    ["dotSize", "Dot size", "slider", 0.2, 6, 0.05],
+    ["fillDelay", "Fill lag behind dots", "slider", 0, 0.8, 0.01],
+  ]],
+  ["Timing and explore mode", [
+    ["noDelay", "No-delay boost", "slider", 0, 1, 0.05],
+    ["radius", "Reveal radius (%)", "slider", 1, 30, 0.5],
+    ["softness", "Edge softness", "slider", 0.1, 1.5, 0.05],
+    ["noise", "Edge wobble", "slider", 0, 0.6, 0.01],
+    ["duration", "Duration (s)", "slider", 0.5, 8, 0.1],
+    ["spacing", "Reveal spacing", "slider", 0, 1.5, 0.05],
+    ["lookahead", "Look-ahead", "slider", 0, 3, 0.05],
+    ["headStart", "Head start", "slider", 0, 0.8, 0.05],
+  ]],
+  ["Shape and glow", [
+    ["roundness", "Round dots while appearing", "slider", 0, 1, 0.05],
+    ["motion", "Travel distance", "slider", 0, 2, 0.05],
+    ["glow", "Glow strength", "slider", 0, 2.5, 0.05],
+    ["glowColor", "Glow colour", "color"],
+  ]],
+  ["Camera and debug", [
+    ["groundLock", "Stay above the ground", "toggle"],
+    ["all", "Show the whole house", "toggle"],
+  ]],
+];
+// settings that only matter for some options are left out of the panel until those options are chosen
+const RULES = {
+  clickHold: () => S.clickFx > 0, clickAmp: () => S.clickFx > 0, clickSize: () => S.clickFx > 0, clickDur: () => S.clickFx > 0,
+  splitPos: () => S.compare, lookOpacity: () => S.look === 1 || S.look === 3, lookBright: () => S.look === 1 || S.look === 3,
+  tintA: () => S.look >= 1 && S.look <= 4, tintB: () => S.look === 1 || S.look === 3, bg: () => S.look !== 0,
+  pointSize: () => S.look === 5, pointSpacing: () => S.look === 5, pointAuto: () => S.look === 5,
+  revealSeconds: () => S.mode === 0, startDelay: () => S.mode === 0, skipStart: () => S.mode === 0,
+  noDelay: () => S.mode === 1, duration: () => S.mode === 1, lookahead: () => S.mode === 1, headStart: () => S.mode === 1, spacing: () => S.mode === 1,
+  dotSpacing: () => S.style === 5, dotSize: () => S.style === 5, fillDelay: () => S.style === 5,
+  motion: () => S.style === 3 || S.style === 4 || S.style === 7,
+  glowColor: () => S.glow > 0, tod: () => S.todOn, fogColor: () => S.fog > 0, torchRadius: () => S.torch > 0,
+  origin: () => S.mode === 0, scanDir: () => S.style === 6,
+};
+const ACTIONS = ["Start over", "Reset to defaults", "Copy settings"];
+
 function buildPanel() {
-  const panel = document.getElementById("panel");
-  const gear = document.getElementById("gear");
-  const toggle = () => panel.classList.toggle("open");
-  gear.onclick = toggle;
-  addEventListener("keydown", (e) => { if (e.key === "h" || e.key === "H") toggle(); });
+  const isVisible = (key) => !RULES[key] || RULES[key]();
+  const nested = (keys) => {                      // the current settings in DialKit's nested shape
+    const out = {};
+    for (const [folder, items] of PANEL) {
+      for (const [key, label, kind, a, b, c] of items) {
+        if (keys && !keys.includes(key)) continue;
+        if (!isVisible(key)) continue;
+        (out[folder] ||= {})[label] = kind === "select" ? String(S[key]) : S[key];
+      }
+    }
+    return out;
+  };
+  const buildConfig = () => {
+    const cfg = {};
+    for (const [folder, items] of PANEL) {
+      const f = {};
+      for (const [key, label, kind, a, b, c] of items) {
+        if (!isVisible(key)) continue;
+        if (kind === "slider") f[label] = [Math.min(b, Math.max(a, +S[key])), a, b, c];
+        else if (kind === "toggle") f[label] = !!S[key];
+        else if (kind === "color") f[label] = String(S[key]);
+        else if (kind === "select") f[label] = { type: "select", options: a.map((o, i) => ({ value: String(i), label: o })), default: String(S[key]) };
+      }
+      if (Object.keys(f).length) cfg[folder] = { ...f, _collapsed: !["Look", "Reveal"].includes(folder) };
+    }
+    for (const a of ACTIONS) cfg[a] = { type: "action" };
+    return cfg;
+  };
+  const visibleSig = () => PANEL.flatMap(([, items]) => items.map(([k]) => k)).filter(isVisible).join();
 
   let replayTimer = 0;
   const changed = (key) => {
     applySettings(); save();
     if (!mesh) return;
-    if (LOOK_KEYS.includes(key)) { if (!modifierOn) attachModifier(); mesh.updateVersion(); return; }
+    if (LOOK_KEYS.includes(key)) { ensureModifier(); mesh.updateVersion(); return; }
     if (S.mode === 0) { clearTimeout(replayTimer); replayTimer = setTimeout(startOver, 250); }   // reveal mode: replay so you see the change
-    else { dirtyUntil = Math.max(dirtyUntil, nowSec() + 0.3); mesh.updateVersion(); }
+    else { ensureModifier(); dirtyUntil = Math.max(dirtyUntil, nowSec() + 0.3); mesh.updateVersion(); }
   };
-  let html = "";
-  const slider = (key, label, min, max, step) =>
-    `<div class="row"><label for="s_${key}">${label}</label><output id="o_${key}"></output>
-     <input id="s_${key}" type="range" min="${min}" max="${max}" step="${step}"></div>`;
-  const select = (key, label, opts) =>
-    `<div class="row"><label for="s_${key}">${label}</label>
-     <select id="s_${key}">${opts.map((o, i) => `<option value="${i}">${o}</option>`).join("")}</select></div>`;
 
-  html += `<h4>Look</h4>` + select("look", "Render mode", ["Normal", "X-ray", "Silhouette", "Blueprint", "Height map", "Ink on paper", "Points"])
-        + slider("lookOpacity", "See-through (x-ray / blueprint)", 0.02, 1, 0.01) + slider("pointSize", "Point size", 0.2, 6, 0.05) + slider("pointSpacing", "Point spacing", 1, 16, 0.5)
-        + `<label class="check"><input id="s_pointAuto" type="checkbox"> Auto-size dots to spacing</label>`
-        + `<div class="row"><label for="s_tintA">Colour A</label><input id="s_tintA" type="color"></div>`
-        + `<div class="row"><label for="s_tintB">Colour B</label><input id="s_tintB" type="color"></div>`
-        + `<div class="row"><label for="s_bg">Background</label><input id="s_bg" type="color"></div>`;
-  html += `<h4>Mode</h4>` + select("mode", "Reveal type", ["Reveal (plays once, whole house)", "Explore (reveals around you)"])
-        + slider("revealSeconds", "Reveal duration", 2, 30, 0.5) + `<h4>Style</h4>` + select("style", "Reveal style", ["Fade", "Dissolve (random pop-in)", "Grow from points", "Rise up into place", "Scatter in", "Dots, then fill in"]);
-  html += select("easing", "Easing", ["Ease out", "Ease in-out", "Linear"]);
-  html += `<h4>Dots, then fill in</h4>` + slider("dotSpacing", "Dot spacing", 1, 30, 0.5) + slider("dotSize", "Dot size", 0.2, 6, 0.05) + slider("fillDelay", "Fill lag behind dots", 0, 0.8, 0.01);
-  html += `<h4>Size, timing &amp; explore-mode</h4>`;
-  html += slider("noDelay", "No-delay boost", 0, 1, 0.05) + slider("radius", "Reveal radius", 1, 30, 0.5) + slider("softness", "Edge softness", 0.1, 1.5, 0.05)
-        + slider("noise", "Edge wobble", 0, 0.6, 0.01) + slider("duration", "Duration", 0.5, 8, 0.1)
-        + slider("spacing", "Reveal spacing", 0, 1.5, 0.05)
-        + slider("lookahead", "Look-ahead", 0, 3, 0.05) + slider("headStart", "Head start", 0, 0.8, 0.05);
-  html += `<h4>Shape</h4>` + slider("roundness", "Round dots while appearing", 0, 1, 0.05)
-        + `<h4>Motion (rise / scatter)</h4>` + slider("motion", "Travel distance", 0, 2, 0.05);
-  html += `<h4>Glow</h4>` + slider("glow", "Glow strength", 0, 2.5, 0.05)
-        + `<div class="row"><label for="s_glowColor">Glow colour</label><input id="s_glowColor" type="color"></div>`;
-  html += `<h4>Debug</h4><label class="check"><input id="s_all" type="checkbox"> Show the whole house</label>`;
-  html += `<div class="btns"><button id="b_restart">Start over</button><button id="b_reset">Reset</button><button id="b_copy">Copy</button></div>`;
-  panel.innerHTML = html;
+  const root = DialKit.createDialRoot({ position: "top-right", defaultOpen: false, theme: "dark" });
+  let sig = visibleSig();
+  const kit = DialKit.createDialKit("Settings", buildConfig(), {
+    onAction: (name) => {
+      if (name === "Start over") startOver();
+      else if (name === "Reset to defaults") { Object.assign(S, DEFAULTS); changed(); push(); startOver(); }
+      else if (name === "Copy settings") navigator.clipboard?.writeText(JSON.stringify(S, null, 2)).catch(() => {});
+      document.activeElement?.blur();
+    },
+  });
 
-  const fmt = { radius: (v) => (+v).toFixed(1) + "%", duration: (v) => (+v).toFixed(1) + "s", revealSeconds: (v) => (+v).toFixed(1) + "s", pointSpacing: (v) => "1 in " + (+v).toFixed(1), dotSpacing: (v) => "1 in " + (+v).toFixed(1) };
-  const label = (key) => (fmt[key] || ((v) => (+v).toFixed(2)))(S[key]);
-  const sync = () => {
-    for (const key of Object.keys(DEFAULTS)) {
-      const el = document.getElementById("s_" + key);
-      if (!el) continue;
-      if (el.type === "checkbox") el.checked = !!S[key]; else el.value = S[key];
-      const o = document.getElementById("o_" + key);
-      if (o) o.textContent = label(key);
-    }
-  };
-  for (const key of Object.keys(DEFAULTS)) {
-    const el = document.getElementById("s_" + key);
-    if (!el) continue;
-    el.addEventListener("input", () => {
-      S[key] = el.type === "checkbox" ? el.checked : el.type === "color" ? el.value : +el.value;
-      const o = document.getElementById("o_" + key);
-      if (o) o.textContent = label(key);
-      if (key === "look") { Object.assign(S, LOOKS[S.look] || {}); sync(); }
-      changed(key);
-    });
-    // give the keyboard back to WASD as soon as a control is let go of
-    el.addEventListener("change", () => el.blur());
+  // push the settings into the panel (and rebuild it if a different set of controls now applies)
+  let pushing = false;
+  // keys: only those controls are written back (cheap); the full config is rebuilt only if the set of controls changed
+  function push(keys) {
+    pushing = true;
+    try {
+      const next = visibleSig();
+      if (next !== sig) { sig = next; kit.updateConfig(buildConfig()); }
+      else if (keys && keys.length) kit.setValues(nested(keys));
+      else if (!keys) kit.setValues(nested());
+    } finally { pushing = false; }
   }
-  document.getElementById("b_restart").onclick = () => { startOver(); document.activeElement?.blur(); };
-  document.getElementById("b_reset").onclick = () => { Object.assign(S, DEFAULTS); sync(); changed(); startOver(); document.activeElement?.blur(); };
-  document.getElementById("b_copy").onclick = async (ev) => {
-    try { await navigator.clipboard.writeText(JSON.stringify(S, null, 2)); ev.target.textContent = "Copied"; }
-    catch { ev.target.textContent = "Copy failed"; }
-    setTimeout(() => (ev.target.textContent = "Copy"), 1200);
-    document.activeElement?.blur();
-  };
-  sync();
+  window.__syncPanel = push;
+
+  kit.subscribe((vals) => {
+    if (pushing) return;
+    const changedKeys = [];
+    for (const [folder, items] of PANEL) {
+      for (const [key, label, kind] of items) {
+        const raw = vals?.[folder]?.[label];
+        if (raw === undefined || !isVisible(key)) continue;
+        const v = kind === "select" ? +raw : raw;
+        if (v !== S[key]) { S[key] = v; changedKeys.push(key); }
+      }
+    }
+    if (!changedKeys.length) return;
+    if (changedKeys.includes("look")) Object.assign(S, LOOKS[S.look] || {});
+    changedKeys.forEach(changed);
+    // only touch the panel when something other than the dragged control must change
+    if (changedKeys.includes("look") || visibleSig() !== sig) setTimeout(() => push(Object.keys(LOOKS[S.look] || {})), 0);
+  }, false);
+
+  // H opens / closes the panel; after touching a control, hand the keyboard back to WASD
+  addEventListener("keydown", (e) => {
+    if ((e.key === "h" || e.key === "H") && !isTyping(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey) kit.setOpen(!kit.getOpen());
+  });
+  document.addEventListener("pointerup", (e) => setTimeout(() => {
+    const el = document.activeElement;
+    if (el && el.closest?.(".dialkit-root") && !el.matches?.("input[type=text],input[type=number],textarea")) el.blur();
+  }, 0), true);
 }
-buildPanel();
+if (!new URLSearchParams(location.search).has("nopanel")) buildPanel();   // ?nopanel skips the settings panel (for load-time comparisons)
+{
+  const grip = document.getElementById("splitGrip");
+  let dragging = false;
+  grip.addEventListener("pointerdown", (e) => { dragging = true; grip.setPointerCapture(e.pointerId); e.preventDefault(); });
+  grip.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    S.splitPos = Math.max(0.05, Math.min(0.95, e.clientX / innerWidth));
+    applySettings(); if (mesh) mesh.updateVersion(); window.__syncPanel?.(["splitPos"]);
+  });
+  const stop = () => { if (dragging) { dragging = false; save(); } };
+  grip.addEventListener("pointerup", stop); grip.addEventListener("pointercancel", stop);
+}
+
+// ---- ground: a height map of the floor built from the splats, so you can't fly through it ----
+let floorGrid = null;
+let clearance = 0.3;
+
+function buildFloor() {
+  try {
+    const cs = Math.max(diag * 0.012, 0.05);
+    clearance = Math.max(diag * 0.02, 0.15);
+    const cells = new Map();
+    const v = new THREE.Vector3();
+    const { xs, ys, zs } = floorSamp;
+    for (let k = 0; k < xs.length; k++) {
+      v.set(xs[k], ys[k], zs[k]).applyQuaternion(mesh.quaternion);
+      const key = Math.floor(v.x / cs) + "," + Math.floor(v.z / cs);
+      let a = cells.get(key);
+      if (!a) cells.set(key, (a = []));
+      a.push(v.y);
+    }
+    // per-cell floor = a low percentile of the heights; ignore sparse cells (floaters)
+    let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
+    const floors = new Map();
+    for (const [key, a] of cells) {
+      if (a.length < 6) continue;
+      a.sort((p, q) => p - q);
+      const [ix, iz] = key.split(",").map(Number);
+      floors.set(key, a[Math.floor(0.12 * (a.length - 1))]);
+      i0 = Math.min(i0, ix); i1 = Math.max(i1, ix);
+      j0 = Math.min(j0, iz); j1 = Math.max(j1, iz);
+    }
+    if (!floors.size) return;
+    const w = Math.min(i1 - i0 + 1, 1500), h = Math.min(j1 - j0 + 1, 1500);
+    const vals = [...floors.values()].sort((p, q) => p - q);
+    const globalFloor = vals[Math.floor(0.2 * (vals.length - 1))];
+    const data = new Float32Array(w * h).fill(NaN);
+    for (const [key, f] of floors) {
+      const [ix, iz] = key.split(",").map(Number);
+      const x = ix - i0, z = iz - j0;
+      if (x >= 0 && x < w && z >= 0 && z < h) data[z * w + x] = f;
+    }
+    // fill holes from nearby cells, else the global floor
+    const filled = new Float32Array(data);
+    for (let z = 0; z < h; z++) {
+      for (let x = 0; x < w; x++) {
+        if (!Number.isNaN(data[z * w + x])) continue;
+        let sum = 0, cnt = 0;
+        for (let dz = -3; dz <= 3; dz++) {
+          for (let dx = -3; dx <= 3; dx++) {
+            const xx = x + dx, zz = z + dz;
+            if (xx < 0 || zz < 0 || xx >= w || zz >= h) continue;
+            const f = data[zz * w + xx];
+            if (!Number.isNaN(f)) { sum += f; cnt++; }
+          }
+        }
+        filled[z * w + x] = cnt ? sum / cnt : globalFloor;
+      }
+    }
+    // light smoothing so the camera glides over bumps
+    const smooth = new Float32Array(filled.length);
+    for (let z = 0; z < h; z++) {
+      for (let x = 0; x < w; x++) {
+        let sum = 0, cnt = 0;
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = x + dx, zz = z + dz;
+            if (xx < 0 || zz < 0 || xx >= w || zz >= h) continue;
+            sum += filled[zz * w + xx]; cnt++;
+          }
+        }
+        smooth[z * w + x] = sum / cnt;
+      }
+    }
+    floorGrid = { cs, i0, j0, w, h, data: smooth, globalFloor };
+  } catch (e) {
+    console.warn("floor build failed", e);
+    floorGrid = null;
+  }
+}
+
+function floorAt(x, z) {
+  const g = floorGrid;
+  if (!g) return -Infinity;
+  const fx = x / g.cs - g.i0 - 0.5, fz = z / g.cs - g.j0 - 0.5;
+  const x0 = Math.floor(fx), z0 = Math.floor(fz);
+  const tx = fx - x0, tz = fz - z0;
+  const at = (i, j) => (i < 0 || j < 0 || i >= g.w || j >= g.h ? g.globalFloor : g.data[j * g.w + i]);
+  const a = at(x0, z0) * (1 - tx) + at(x0 + 1, z0) * tx;
+  const b = at(x0, z0 + 1) * (1 - tx) + at(x0 + 1, z0 + 1) * tx;
+  return a * (1 - tz) + b * tz;
+}
 
 // ---- load ---------------------------------------------------------------------------------
 async function load() {
@@ -534,9 +1074,11 @@ async function load() {
   try {
     const pd = await (await fetch("./path.json", { cache: "no-store" })).json();
     if (pd.waypoints?.length) start = pd.waypoints[0];
+    routePts = (pd.waypoints || []).map((w) => new THREE.Vector3(...w.p).applyQuaternion(meshQinv));
   } catch {}
   camera.position.set(...start.p);
   camera.quaternion.set(...start.q);
+  startFwd.set(0, 0, -1).applyQuaternion(camera.quaternion).applyQuaternion(meshQinv);
 
   mesh = new SplatMesh({
     url: SPLAT_URL,
@@ -550,15 +1092,17 @@ async function load() {
 
   // robust (percentile) size of the house so floaters don't skew it
   const xs = [], ys = [], zs = [];
-  const stride = Math.max(1, Math.floor(mesh.numSplats / 60000));
+  const stride = Math.max(1, Math.floor(mesh.numSplats / 250000));
   const fLo = new THREE.Vector3(Infinity, Infinity, Infinity), fHi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
   mesh.forEachSplat((i, c, s, q, o) => {
     fLo.min(c); fHi.max(c);
     if (i % stride === 0 && o > 0.3) { xs.push(c.x); ys.push(c.y); zs.push(c.z); }
   });
-  const pct = (a, f) => { a.sort((p, q) => p - q); return a[Math.floor(f * (a.length - 1))]; };
+  floorSamp = { xs, ys, zs };   // reused by buildFloor, so the splats are only walked once
+  const pct = (a, f) => { const t = Float32Array.from(a).sort(); return t[Math.floor(f * (t.length - 1))]; };
   const lo = new THREE.Vector3(pct(xs, 0.05), pct(ys, 0.05), pct(zs, 0.05));
   const hi = new THREE.Vector3(pct(xs, 0.95), pct(ys, 0.95), pct(zs, 0.95));
+  robLo.copy(lo); robHi.copy(hi);
   boxLo.copy(fLo); boxHi.copy(fHi);   // full extent: the reveal wave must reach every splat
   diag = hi.clone().sub(lo).length() || 10;
 
@@ -572,16 +1116,57 @@ async function load() {
     uHMin.value = hmin; uHSpan.value = hmax - hmin;
   }
   applySettings();
+  buildFloor();
 
   camera.near = Math.max(diag * 0.0003, 0.001);
   camera.far = diag * 20;
   camera.updateProjectionMatrix();
 
   attachModifier();
+  // give Spark a couple of frames to build the splat with the effect attached, then start the reveal from zero
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   status.style.opacity = 0;
   startOver();
 }
 
+window.__rv = { camera, floorAt: (x, z) => floorAt(x, z), hasFloor: () => !!floorGrid };
+
+let ripCount = 0;
+// the first surface along the click ray: the nearest sampled splat inside a thin cone around it (splat-file space)
+function pickPoint(origin, dir) {
+  if (!floorSamp) return null;
+  const { xs, ys, zs } = floorSamp;
+  for (const widen of [1, 3]) {
+    let bestT = Infinity, bx = 0, by = 0, bz = 0;
+    for (let k = 0; k < xs.length; k++) {
+      const vx = xs[k] - origin.x, vy = ys[k] - origin.y, vz = zs[k] - origin.z;
+      const t = vx * dir.x + vy * dir.y + vz * dir.z;
+      if (t <= diag * 0.004 || t >= bestT) continue;
+      const perp2 = vx * vx + vy * vy + vz * vz - t * t;
+      const r = (t * 0.012 + diag * 0.004) * widen;
+      if (perp2 < r * r) { bestT = t; bx = xs[k]; by = ys[k]; bz = zs[k]; }
+    }
+    if (bestT < Infinity) return new THREE.Vector3(bx, by, bz);
+  }
+  return null;
+}
+const _ndc = new THREE.Vector3();
+function fireRipple(px, py) {
+  if (!S.clickFx || !mesh || nowSec() < 0) return;
+  // the click lands on the line of sight through the pixel you clicked (or the middle of the screen for the F key)
+  _ndc.set(px === undefined ? 0 : (px / innerWidth) * 2 - 1, py === undefined ? 0 : -((py / innerHeight) * 2 - 1), 0.5).unproject(camera);
+  fwd.copy(_ndc).sub(camera.position).normalize().applyQuaternion(meshQinv);
+  const o = pickPoint(camObj, fwd) || camObj.clone().addScaledVector(fwd, diag * S.clickDist / 100);   // the spot you clicked, else a point ahead
+  const i = ripCount++ % NRIP;
+  ripples[i] = { t: nowSec() };
+  uRip[i].value.set(o.x, o.y, o.z, nowSec());
+  ensureModifier();
+  mesh.updateVersion();
+}
+addEventListener("keydown", (e) => {
+  if (isTyping(e.target)) return;
+  if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey) fireRipple();
+});
 addEventListener("keydown", (e) => {
   if (mesh && (e.key === "r" || e.key === "R")) startOver();
 });
@@ -590,17 +1175,35 @@ addEventListener("resize", () => {
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
+  applySettings();
 });
 
 renderer.setAnimationLoop(() => {
+  const tNow = performance.now() / 1000;
+  const dt = Math.min(tNow - lastFrameAt, 0.05);
+  clockT += dt;
+  lastFrameAt = tNow;
   // safety net: a held key keeps sending repeat events, so if keys look pressed but nothing has arrived for 2.5s, they're stuck
-  if (performance.now() - lastKeyEvent > 2500 && Object.values(controls.fpsMovement?.keycode || {}).some(Boolean)) releaseKeys();
-  controls.update(camera);
+  if (performance.now() - lastKeyEvent > 2500 && keys.size > 0) releaseKeys();
+  updateControls(dt);
+
+  // ground lock: never let the camera drop below the floor (+ a little head clearance)
+  if (S.groundLock && floorGrid) {
+    const minY = floorAt(camera.position.x, camera.position.z) + clearance;
+    if (camera.position.y < minY) {
+      camera.position.y += (minY - camera.position.y) * Math.min(1, dt * 15);
+      camera.position.y = Math.max(camera.position.y, minY - clearance * 0.5);   // hard stop so a fast dive can't slip through
+    }
+  }
 
   if (mesh && mesh.numSplats) {
     const now = nowSec();
     camObj.copy(camera.position).applyQuaternion(meshQinv);
     uCam.value.copy(camObj);
+    if (S.compare) {
+      uCamR.value.set(1, 0, 0).applyQuaternion(camera.quaternion).applyQuaternion(meshQinv);
+      uCamF.value.set(0, 0, -1).applyQuaternion(camera.quaternion).applyQuaternion(meshQinv);
+    }
 
     // moved far enough from the last reveal point: plant a new one here
     if (S.mode === 1 && points.length) {
@@ -609,10 +1212,18 @@ renderer.setAnimationLoop(() => {
     }
 
     // re-run the splat shader every frame while something is blooming (smooth motion), never when idle
+    const rippleOn = ripples.some((r) => r && (now - r.t < S.clickDur + 0.3 || (S.clickHold && (S.clickFx === 1 || S.clickFx === 6 || S.clickFx === 7))));
+    const animated = S.breathe > 0 || S.torch > 0 || rippleOn;
+    const camMoved = camObj.distanceToSquared(lastCamObj) > 1e-10 || camera.quaternion.angleTo(lastCamQ) > 1e-4;
+    if (camMoved) { lastCamObj.copy(camObj); lastCamQ.copy(camera.quaternion); }
+    const fxStatic = S.compare || (S.clickHold && ripples.length > 0) || S.fog > 0 || (S.todOn && S.tod > 0) || S.photo > 0 || S.dust > 0 || animated;
     if (now < dirtyUntil) {
       uNow.value = now;
       mesh.updateVersion();
-    } else if (S.mode === 0 && !S.all && S.look === 0 && modifierOn) {
+    } else if (animated || ((S.fog > 0 || S.dust > 0 || S.compare) && camMoved)) {
+      uNow.value = now;
+      mesh.updateVersion();
+    } else if (S.mode === 0 && !S.all && S.look === 0 && !fxStatic && modifierOn) {
       // reveal finished: remove the effect so the scene runs at full speed
       mesh.objectModifier = undefined;
       mesh.updateGenerator();
