@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { SparkRenderer, SplatMesh, SplatEdit, SplatEditSdf, SplatEditSdfType, SplatEditRgbaBlendMode } from "@sparkjsdev/spark";
+import { SparkRenderer, SplatMesh, SplatEdit, SplatEditSdf, SplatEditSdfType, SplatEditRgbaBlendMode, dyno } from "@sparkjsdev/spark";
 
 /* ------------------------------------------------------------------ *
  *  Setup
@@ -31,6 +31,8 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /^https?:/.test(SPLA
     if (r.ok && +(r.headers.get("content-length") || 1) > 1e6) SPLAT_URL = local;
   } catch {}
 }
+// the splat file this page is showing (e.g. house-merged-i.spz); erasing saves to this file, not to whatever config.json names
+const splatName = () => decodeURIComponent(String(SPLAT_URL).split("?")[0].split("/").pop());
 $("title").textContent = cfg.title || "";
 document.title = cfg.title || "Fly-through";
 
@@ -238,6 +240,144 @@ try {
 camera.near = Math.max(diag * 0.0003, 0.001);
 camera.far = diag * 20;
 camera.updateProjectionMatrix();
+
+/* ------------------------------------------------------------------ *
+ *  Reveal: on a visitor's first load the house appears as a sparse skeleton of dots that washes outward from where
+ *  the tour starts, then a second wave fills it in. Plays once, then the effect is removed so the scene runs at full speed.
+ *  Settings are the ones chosen in reveal.html (reveal mode, "Dots, then fill in"). Skipped in author mode or with ?noreveal.
+ * ------------------------------------------------------------------ */
+const REVEAL = {
+  on: (!AUTHOR || params.has("tune")) && !params.has("noreveal"),
+  seconds: 10, skipStart: 0.15, radiusPct: 10, softness: 1.5, noise: 0.6,
+  dotSpacing: 3.5, dotSize: 0.45, fillDelay: 0.1, glow: 2.5, glowColor: "#f5af00",
+  tourAt: 0.2,    // the tour starts when the reveal is this far through (0-1)
+  state: "idle", t: 0,   // idle -> playing -> done
+};
+let revealU = null;
+let attachReveal = null;
+window.__reveal = REVEAL;   // debug hook
+const TUNE_KEY = "china26-reveal-tune";
+if (params.has("tune")) {   // ?tune remembers the slider values, so Replay (a reload) uses them
+  try { const t = JSON.parse(localStorage.getItem(TUNE_KEY) || "{}"); if (t.tourAt >= 0 && t.tourAt <= 1) REVEAL.tourAt = t.tourAt; if (t.seconds > 0) REVEAL.seconds = t.seconds; } catch {}
+}
+if (REVEAL.on) {
+  const U = {
+    now: dyno.dynoFloat(-1), speed: dyno.dynoFloat(1 / REVEAL.seconds), R: dyno.dynoFloat(1), band: dyno.dynoFloat(1),
+    jitter: dyno.dynoFloat(1), head: dyno.dynoFloat(REVEAL.skipStart), glowAmt: dyno.dynoFloat(REVEAL.glow),
+    glow: dyno.dynoVec3(new THREE.Vector3()), dotKeep: dyno.dynoFloat(1 / REVEAL.dotSpacing),
+    dotSz: dyno.dynoFloat(0.002 * REVEAL.dotSize), fillStart: dyno.dynoFloat(Math.min(0.9, REVEAL.fillDelay)),
+    cam: dyno.dynoVec3(new THREE.Vector3()), p0: dyno.dynoVec4(new THREE.Vector4(0, 0, 0, 0)),
+  };
+  { const g = new THREE.Color(REVEAL.glowColor); U.glow.value.set(g.r, g.g, g.b); }
+  revealU = U;
+  const revealShader = new dyno.Dyno({
+    inTypes: { gsplat: dyno.Gsplat, now: "float", speed: "float", R: "float", band: "float", jitter: "float", head: "float",
+               glowAmt: "float", glow: "vec3", dotKeep: "float", dotSz: "float", fillStart: "float", cam: "vec3", p0: "vec4" },
+    outTypes: { gsplat: dyno.Gsplat },
+    globals: () => [dyno.unindent(`
+      float hash13(vec3 p) {
+        p = fract(p * 0.1031);
+        p += dot(p, p.zyx + 31.32);
+        return fract((p.x + p.y) * p.z);
+      }
+    `)],
+    statements: ({ inputs, outputs }) => dyno.unindentLines(`
+      ${outputs.gsplat} = ${inputs.gsplat};
+      vec3 c = ${inputs.gsplat}.center;
+      float n = hash13(c * 4.0);
+      float a = clamp((${inputs.now} - ${inputs.p0}.w) * ${inputs.speed} + ${inputs.head}, 0.0, 1.0);
+      float aD = clamp(a / max(1.0 - ${inputs.fillStart}, 0.01), 0.0, 1.0);                          // dots wave
+      float aF = clamp((a - ${inputs.fillStart}) / max(1.0 - ${inputs.fillStart}, 0.01), 0.0, 1.0);  // fill wave, starts a little later
+      float eD = aD * aD * (3.0 - 2.0 * aD);
+      float eF = aF * aF * (3.0 - 2.0 * aF);
+      float fD = eD * (${inputs.R} + ${inputs.band});
+      float fF = eF * (${inputs.R} + ${inputs.band});
+      float dd = distance(c, ${inputs.p0}.xyz) + n * ${inputs.jitter};
+      float h = smoothstep(fD - ${inputs.band}, fD, dd);
+      float hF = smoothstep(fF - ${inputs.band}, fF, dd);
+      h = h * h * (3.0 - 2.0 * h);
+      float hFs = hF * hF * (3.0 - 2.0 * hF);
+      if (h >= 0.995) {
+        ${outputs.gsplat}.scales = vec3(0.0);
+        ${outputs.gsplat}.rgba.a = 0.0;
+      } else {
+        float k = 1.0 - h;
+        vec3 s0 = ${inputs.gsplat}.scales;
+        float a0 = ${inputs.gsplat}.rgba.a;
+        float isDot = step(hash13(c * 13.7 + 3.1), ${inputs.dotKeep});
+        float fillT = 1.0 - hFs;                                                   // 0 = still a dot, 1 = filled in
+        float dotA = smoothstep(0.05, 0.3, a0) * k * isDot;
+        ${outputs.gsplat}.rgba.a = mix(dotA, a0, fillT);
+        // grow the short axes first and the long axis last, so a splat goes dot -> disc -> full shape and never looks like a stick
+        float mx = max(max(s0.x, s0.y), s0.z);
+        float mn = min(min(s0.x, s0.y), s0.z);
+        float tEarly = smoothstep(0.0, 0.6, fillT);
+        float tMid   = smoothstep(0.2, 0.8, fillT);
+        float tLate  = smoothstep(0.45, 1.0, fillT);
+        vec3 tt = vec3(s0.x >= mx ? tLate : (s0.x <= mn ? tEarly : tMid),
+                       s0.y >= mx ? tLate : (s0.y <= mn ? tEarly : tMid),
+                       s0.z >= mx ? tLate : (s0.z <= mn ? tEarly : tMid));
+        float dsz = ${inputs.dotSz} * distance(c, ${inputs.cam});                 // dots stay one size on screen, near or far
+        ${outputs.gsplat}.scales = mix(vec3(dsz), s0, tt);
+        ${outputs.gsplat}.rgba.rgb += ${inputs.glow} * (h * (1.0 - h) * 4.0 * ${inputs.glowAmt});
+      }
+    `),
+  });
+  // attach straight away, with the clock parked before zero, so the house starts hidden (no flash of the full scene)
+  attachReveal = () => {
+    mesh.objectModifier = dyno.dynoBlock({ gsplat: dyno.Gsplat }, { gsplat: dyno.Gsplat }, ({ gsplat }) => ({
+      gsplat: revealShader.apply({ gsplat, ...U }).gsplat,
+    }));
+    mesh.updateGenerator();
+  };
+  attachReveal();
+}
+const _revQinv = new THREE.Quaternion();
+// start the tour (once), unless the visitor already took over: picked a chapter, pressed play, or is exploring freely
+// play the reveal again from the start (R): the house hides, then the dots wave runs from where the visitor now stands
+function revealRestart() {
+  if (!REVEAL.on || !revealU || !attachReveal) return false;
+  revealU.now.value = -1;
+  attachReveal();
+  REVEAL.state = "idle"; REVEAL.t = 0;
+  REVEAL.holdTour = true; REVEAL.startU = tourU;
+  return true;
+}
+function revealStartTour() {
+  if (!REVEAL.holdTour) return;
+  REVEAL.holdTour = false;
+  if (mode === "tour" && !playing && tourU === REVEAL.startU) {
+    playing = true;
+    $("playBtn").textContent = "❚❚";
+  }
+}
+function revealTick(dt) {
+  if (!REVEAL.on || REVEAL.state === "done" || !revealU) return;
+  const U = revealU;
+  if (REVEAL.state === "idle") {
+    if (!$("loader").classList.contains("done")) return;      // wait until the page is ready, then start from where the visitor is
+    _revQinv.copy(mesh.quaternion).invert();
+    const o = camera.position.clone().applyQuaternion(_revQinv);
+    U.p0.value.set(o.x, o.y, o.z, 0);
+    U.cam.value.copy(o);
+    const unit = diag;
+    const radius = unit * REVEAL.radiusPct / 100;
+    U.R.value = (camera.position.distanceTo(center) + unit * 0.62) * 1.1;     // far enough to reach every corner of the house
+    U.band.value = radius * REVEAL.softness;
+    U.jitter.value = radius * REVEAL.noise;
+    REVEAL.state = "playing"; REVEAL.t = 0;
+  }
+  REVEAL.t += Math.max(0, Math.min(dt, 0.05));          // capped, so a long stall (first-time shader build) can't skip the reveal
+  U.now.value = REVEAL.t;
+  { _revQinv.copy(mesh.quaternion).invert(); U.cam.value.copy(camera.position).applyQuaternion(_revQinv); }   // dot size follows the camera
+  if (REVEAL.t >= REVEAL.seconds * REVEAL.tourAt) revealStartTour();   // the tour begins while the last of the house is still filling in
+  if (REVEAL.t < REVEAL.seconds + 0.3) { mesh.updateVersion(); return; }
+  // finished: remove the effect so the scene runs at full speed (and any stray splat outside the reach shows up)
+  mesh.objectModifier = undefined;
+  mesh.updateGenerator();
+  REVEAL.state = "done";
+  revealStartTour();
+}
 
 /* ------------------------------------------------------------------ *
  *  Ground: heightfield built from the splats so you can't fly under the floor
@@ -2163,7 +2303,7 @@ window.addEventListener("keydown", (e) => {
       if (!curve && mode === "tour") setMode("free");
       return;
     }
-    if (k === "m") return setEditing(!editing);
+    if (k === "m") return pressEdit();
     if (k === "l") return window.__togglePts();
     if (k === "escape") return selectPoint(-1);
     if (k === "v" && selected >= 0) return viewFrom(selected);
@@ -2386,6 +2526,7 @@ function resetView() {
     lookYaw = lookPitch = 0;
     $("playBtn").textContent = "▶";
     $("slider").value = 0;
+    if (REVEAL.on) snapTour(0);   // put the camera at the start right away, so the reveal starts from there
   } else {
     const w = pathData.waypoints[0];
     if (w) {
@@ -2398,6 +2539,7 @@ function resetView() {
     syncYawPitchFromCamera();
     vel.set(0, 0, 0);
   }
+  revealRestart();   // with the reveal on, going back to the start replays it (and the tour follows at the set point)
   hudFlash("Back to the start");
 }
 $("resetBtn").addEventListener("click", resetView);
@@ -2565,6 +2707,7 @@ let lastLook = 0;
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
+  revealTick(dt);
 
   if (mode === "free") {
     const s = baseSpeed() * speedMul * (keys.has("shift") ? 3 : 1);
@@ -2660,8 +2803,8 @@ function frame(now) {
     updateAuthorAids();
     if (speedOn && (speedDirty || speedLast !== tourTarget)) drawSpeed();
   } else if (AUTHOR) {
-    // visitor preview: none of the author aids (coordinates, camera preview window and its Show button)
-    $("coords").hidden = true;
+    // visitor preview: none of the author aids except the coordinates (no camera preview window or its Show button)
+    updateCoords(); // the coordinates stay on screen in preview
     $("pip").hidden = true;
     $("pipChip").hidden = true;
     if (eraseOn) setErase(false);
@@ -2676,12 +2819,12 @@ const _pipP = new THREE.Vector3(), _pipQ = new THREE.Quaternion(), _pipE = new T
 const eraseList = []; // deleted spots { p:[x,y,z] (world), r }
 const selList = [];   // the current selection, not deleted yet { p, r }
 if (AUTHOR) {
-  const ej = await fetchJSON("./erase.json", null);
+  const ej = await fetchJSON("/__erase-file?splat=" + encodeURIComponent(splatName()), null); // the marks for THIS splat only
   if (ej && Array.isArray(ej.spheres)) for (const e of ej.spheres) eraseList.push(e.t === "box" || e.t === "sphere" ? { t: e.t, c: e.c.slice(), s: e.s.slice(), yaw: e.yaw || 0 } : { p: e.p.slice(), r: e.r });
 }
 let savedJson = JSON.stringify(eraseList); // what erase.json holds right now; anything different is an unsaved draft
 const eraseDirty = () => JSON.stringify(eraseList) !== savedJson;
-let eraseOn = false;
+let eraseOn = false, merging = false; // merging: the same box tool, shown on its own as "Merge"
 let eraseEdit = null; // SplatEdit holding the deleted spots (transparent balls = live preview of the removal)
 let selEdit = null;   // SplatEdit holding the selection (balls that paint the splats inside yellow)
 const SEL_COLOR = new THREE.Color(1, 0.78, 0.1);
@@ -2757,6 +2900,7 @@ function updateCount() {
   clearTimeout(_cntTimer); _cntTimer = setTimeout(countSelected, 140); // wait until you stop dragging
   $("eraseClear").title = eraseList.length ? "Put every deleted spot back (" + eraseList.length + " deleted area" + (eraseList.length === 1 ? "" : "s") + " so far)" : "Put every deleted spot back";
   $("eraseDelete").disabled = !n && !boxState.on;
+  $("mergeCopy").disabled = !boxState.on;
 }
 function drawBox() { // the cube's yellow preview: only this one node is replaced, so dragging it stays quick
   eraseEnsureEdit();
@@ -2812,6 +2956,7 @@ function eraseStep(dir) {
   restoreSnap(from.pop());
 }
 function deleteSelection() {
+  if (merging) return;
   if (!selList.length && !boxState.on) return hudFlash("Nothing selected. Paint some splats or place the box first");
   pushUndo();
   const n = selList.length, hadBox = boxState.on;
@@ -2834,9 +2979,10 @@ function selectNone() {
 }
 async function saveErase() {
   const snap = JSON.stringify(eraseList);
-  const body = JSON.stringify({ note: "world coordinates; splat file x,y,z = world x,-z,y (for orientation 3)", orientation: pathData.orientation, spheres: eraseList });
+  const body = JSON.stringify({ splat: splatName(), note: "world coordinates; splat file x,y,z = world x,-z,y (for orientation 3)", orientation: pathData.orientation, spheres: eraseList });
   try {
     const r = await fetch("/__erase", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    if (r.status === 400) { $("eraseMsg").textContent = "Couldn't save: " + (await r.text()); return; }
     if (!r.ok) throw new Error(r.status);
     savedJson = snap; loadBackups();
     $("eraseMsg").textContent = "Saved. Updating the splat file...";
@@ -2844,7 +2990,7 @@ async function saveErase() {
     for (let i = 0; i < 120; i++) {
       await new Promise((ok) => setTimeout(ok, 1500));
       const st = await fetch("/__bake-status", { cache: "no-store" }).then((x) => x.json());
-      if (st.state === "done") return ($("eraseMsg").textContent = "Splat file updated (" + st.removed.toLocaleString() + " splats removed). Reload to see it.");
+      if (st.state === "done") return ($("eraseMsg").textContent = st.file + " updated (" + st.removed.toLocaleString() + " splats removed). Reload to see it.");
       if (st.state === "error") return ($("eraseMsg").textContent = "Saved to erase.json, but updating the splat file failed: " + st.error + (/reading '/.test(st.error) ? ". This usually means the server is still running the old version: close it and re-run start-author.bat. Your deletions are saved and will apply then." : ""));
     }
   } catch {
@@ -3045,22 +3191,32 @@ function setTool(t) {
   for (const id of ["boxH", "boxD"]) { const l = $(id).closest("label"); if (l) l.hidden = round; }
   const yl = $("boxYaw").closest("label"); if (yl) yl.hidden = round;
   $("boxFace").hidden = round;
-  $("eraseHelp").textContent = HELP[cur];
+  $("eraseHelp").textContent = merging ? MERGE_HELP : HELP[cur];
   if (tool === "box") setBoxMode(boxMode);
   if (tool === "box" && !boxState.on) boxCreate();
   else { boxApply(); boxInputs(); if (changed && boxState.on) drawBox(); }
   if (tool !== "brush") $("brushCur").classList.remove("show");
 }
 let editBeforeErase = false;
-function setErase(on) {
-  const wasOn = eraseOn;
+const MERGE_HELP = "Place the box (or sphere) over the section you want to merge, then press Copy box for merge and paste it to Claude.";
+function pressEdit() { // Edit closes Erase / Merge and goes back to editing
+  if (eraseOn) { editBeforeErase = false; setErase(false); setEditing(true); } else setEditing(!editing);
+}
+function setErase(on, kind) {
+  const wasOn = eraseOn, wasMerging = merging;
   eraseOn = on;
+  merging = on && kind === "merge";
   document.body.classList.toggle("erasing", on);
-  $("eraseBtn").classList.toggle("on", on);
+  document.body.classList.toggle("merging", merging);
+  $("eraseBtn").classList.toggle("on", on && !merging);
+  $("mergeBtn").classList.toggle("on", merging);
+  if (on && wasOn && wasMerging !== merging) { selList.length = 0; drawSel(); boxState.on = false; drawBox(); setTool(merging ? "box" : "brush"); } // switching tools: start clean
   $("erasePanel").hidden = !on;
   if (on && editing) { editBeforeErase = true; setEditing(false); }
   if (!on && wasOn && editBeforeErase) { editBeforeErase = false; if (!preview) setEditing(true); } // back to editing, so Erase and Auto-pace stay put
   if (on) { $("eraseMsg").textContent = ""; $("eraseHelp").textContent = HELP[tool === "box" ? boxState.shape : tool]; }
+  $("erasePanel").querySelector(".eHead b").textContent = merging ? "Merge section" : "Select and delete";
+  if (merging) { if (tool !== "box" && tool !== "sphere") setTool("box"); $("eraseHelp").textContent = MERGE_HELP; }
   boxApply();
   if (!on) {
     if (selList.length) { selList.length = 0; drawSel(); hudFlash("Selection cleared (nothing was deleted)"); }
@@ -3070,14 +3226,15 @@ function setErase(on) {
   }
 }
 if (AUTHOR) {
-  $("eraseBtn").hidden = false;
-  $("eraseBtn").addEventListener("click", () => setErase(!eraseOn));
+  $("eraseBtn").hidden = false; $("mergeBtn").hidden = false;
+  $("eraseBtn").addEventListener("click", () => setErase(merging ? true : !eraseOn, "erase"));
+  $("mergeBtn").addEventListener("click", () => setErase(eraseOn && merging ? false : true, "merge"));
   const loadList = (arr) => { eraseList.length = 0; for (const e of arr) eraseList.push(e.t === "box" || e.t === "sphere" ? { t: e.t, c: e.c.slice(), s: e.s.slice(), yaw: e.yaw || 0 } : { p: e.p.slice(), r: e.r }); };
   // earlier saves: the server keeps a copy of erase.json before each save; picking one loads it as a draft you can Save or Discard
   loadBackups = async function () {
     const sel = $("eraseBackups");
     try {
-      const list = await fetch("/__erase-backups", { cache: "no-store" }).then((r) => (r.ok ? r.json() : []));
+      const list = await fetch("/__erase-backups?splat=" + encodeURIComponent(splatName()), { cache: "no-store" }).then((r) => (r.ok ? r.json() : []));
       sel.length = 1; sel.options[0].textContent = list.length ? "Earlier saves..." : "No earlier saves yet";
       for (const b of list) { const o = document.createElement("option"); o.value = b.name; const df = b.count - eraseList.length; o.dataset.t = b.time; o.dataset.n = b.count;
         o.dataset.l = b.label || ""; o.textContent = (b.label ? "\u201c" + b.label + "\u201d \u00b7 " : "") + new Date(b.time).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }) + " · " + b.count + " area" + (b.count === 1 ? "" : "s") + (df ? " (" + Math.abs(df) + (df > 0 ? " more" : " fewer") + " than now)" : " (same count as now)"); sel.add(o); }
@@ -3101,7 +3258,7 @@ if (AUTHOR) {
     const name = nameIn.value.trim(); if (!name) return nameIn.focus();
     if (eraseDirty()) { clearTimeout(eraseTimer); await saveErase(); }
     try {
-      const r = await fetch("/__erase-name", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+      const r = await fetch("/__erase-name", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, splat: splatName() }) });
       if (!r.ok) throw new Error(r.status);
       nameRow.hidden = true; hudFlash("Named this version \u201c" + name + "\u201d"); $("eraseMsg").textContent = "Named this version \u201c" + name + "\u201d. Find it under Earlier saves."; loadBackups();
     } catch { $("eraseMsg").textContent = "Couldn't name it. Close and re-run start-author.bat, then try again."; }
@@ -3119,6 +3276,41 @@ if (AUTHOR) {
   $("ringSz").addEventListener("input", (e) => { ringSize = Number(e.target.value); $("ringSzV").textContent = ringSize.toFixed(1) + "×"; applyView(); });
   for (const b of document.querySelectorAll("#eraseMode button")) b.addEventListener("click", () => setSelMode(b.dataset.m === "rem"));
   for (const b of document.querySelectorAll("#eraseTool button")) b.addEventListener("click", () => setTool(b.dataset.t));
+  // Merge: size and place the box over the section you want, then copy exactly where it is (world + splat-file coordinates) and how many points are inside
+  $("mergeCopy").addEventListener("click", async () => {
+    if (!boxState.on) return hudFlash("Place the box over the section first");
+    const sh = boxState.shape === "sphere" ? "sphere" : "box", c = boxState.c, s = boxState.s, yaw = boxState.yaw;
+    const sel = shapeTester({ t: sh, c, s, yaw }), gone = eraseList.map(shapeTester), P = splatWorldPositions(), N = P.length / 3;
+    let n = 0;
+    const inb = (b, x, y, z) => x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5];
+    for (let i = 0; i < N; i++) {
+      const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
+      if (!inb(sel.box, x, y, z) || !sel.test(x, y, z)) continue;
+      let dead = false;
+      for (const g of gone) if (inb(g.box, x, y, z) && g.test(x, y, z)) { dead = true; break; }
+      if (!dead) n++;
+    }
+    mesh.updateMatrixWorld(true);
+    const lc = mesh.worldToLocal(new THREE.Vector3().fromArray(c));
+    const r4 = (v) => +v.toFixed(4);
+    const out = {
+      what: "Merge section: the splats inside this " + sh + " (points deleted with the Cleanup tool are excluded)",
+      shape: sh,
+      points_inside: n,
+      world: { center: c.map(r4), size: s.map(r4), yaw_degrees_about_up: yaw, note: "world: x right, y up, z toward the viewer; size = full width x height x depth in metres, in the box's own turned frame" },
+      splat_file: { center: [r4(c[0]), r4(-c[2]), r4(c[1])], size: [r4(s[0]), r4(s[2]), r4(s[1])], yaw_degrees_about_z: yaw, note: "same box in the splat's own axes: x, y = -world z, z = up = world y (matches the 'splat' line of the coordinates readout)" },
+      mesh_local_center: lc.toArray().map(r4),
+      splat: SPLAT_URL
+    };
+    const txt = JSON.stringify(out, null, 2);
+    let ok = false;
+    try { await navigator.clipboard.writeText(txt); ok = true; } catch (e) {
+      const ta = document.createElement("textarea"); ta.value = txt; ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand("copy"); } catch (e2) {} ta.remove();
+    }
+    $("eraseMsg").textContent = ok ? "Copied the " + sh + " for merge (" + n.toLocaleString() + " points). Paste it to Claude." : "Couldn't copy.";
+    hudFlash(ok ? "Copied for merge" : "Couldn't copy");
+  });
   const boxEdited = () => { boxApply(); drawBox(); };
   for (const [id, i] of [["boxW", 0], ["boxH", 1], ["boxD", 2]]) $(id).addEventListener("input", (e) => { const v = Number(e.target.value); if (v >= 0.05 && v <= 60) { pushUndoSoon(); if (boxState.shape === "sphere") boxState.s = [v, v, v]; else boxState.s[i] = v; boxEdited(); } });
   $("boxYaw").addEventListener("input", (e) => { pushUndoSoon(); boxState.yaw = Number(e.target.value); $("boxYawV").textContent = boxState.yaw + "°"; boxEdited(); });
@@ -3485,8 +3677,8 @@ if (AUTHOR) {
     grip.addEventListener("pointerup", up);
   });
 }
-function updateAuthorAids() {
-  const box = $("coords"), pip = $("pip");
+function updateCoords() {
+  const box = $("coords");
   // coordinates (every few frames is plenty)
   if (box.hidden) box.hidden = false;
   if (++aidTick % 4 === 0) {
@@ -3496,6 +3688,10 @@ function updateAuthorAids() {
     box.innerHTML = "<i>world </i>x" + f(p.x) + "  y" + f(p.y) + "  z" + f(p.z) + "\n<i>splat </i>x" + f(p.x) + "  y" + f(-p.z) + "  z" + f(p.y) +
       "\n<i>look  </i>yaw " + THREE.MathUtils.radToDeg(_pipE.y).toFixed(0) + "°  pitch " + THREE.MathUtils.radToDeg(_pipE.x).toFixed(0) + "°";
   }
+}
+function updateAuthorAids() {
+  const pip = $("pip");
+  updateCoords();
   // preview of the selected point
   const show = curve && mode === "free" && selected >= 0 && wpT[selected] != null;
   const open = show && !pipPrefs.hidden;
@@ -3535,10 +3731,39 @@ startPose();
 const defaultStart = { p: camera.position.clone(), q: camera.quaternion.clone() };
 if (curve && !AUTHOR) {
   setMode("tour");
-  playing = true; // visitors: the tour starts by itself
-  $("playBtn").textContent = "❚❚";
+  // visitors: the tour starts by itself, but only once the reveal has finished (it waits at the first spot meanwhile)
+  REVEAL.startU = tourU;
+  REVEAL.holdTour = REVEAL.on;
+  playing = !REVEAL.on;
+  $("playBtn").textContent = playing ? "❚❚" : "▶";
 } else setMode("free");
 renderer.setAnimationLoop(frame);
+
+/* Tuning panel (add ?tune to the address): sliders for the reveal and tour start, loaded only when asked for. */
+if (params.has("tune") && REVEAL.on) {
+  const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "./vendor/dialkit/styles.css"; document.head.append(css);
+  const st = document.createElement("style"); st.textContent = ".dialkit-folder-root{display:flex !important;flex-direction:column} .dialkit-folder-root>.dialkit-panel-header{display:contents} .dialkit-folder-root>.dialkit-panel-header>.dialkit-folder-header-top{order:1} .dialkit-folder-root>.dialkit-folder-content{order:2} .dialkit-folder-root>.dialkit-panel-header>.dialkit-panel-toolbar{order:3;margin-top:8px} .dialkit-folder-root>.dialkit-folder-content>.dialkit-folder-inner{display:flex;flex-direction:column} .dialkit-folder-root .dialkit-versions{order:99}"; document.head.append(st);   // Copy prompt and New version go to the bottom of the panel
+  const js = document.createElement("script"); js.src = "./vendor/dialkit/browser.global.js";
+  js.onload = () => {
+    DialKit.createDialRoot({ position: "top-right", defaultOpen: true, theme: "dark" });
+    DialKit.createDialKit("Reveal", {
+      "Tour starts at (%)": [Math.round(REVEAL.tourAt * 100), 0, 100, 1],
+      "Reveal duration (s)": [REVEAL.seconds, 2, 30, 0.5],
+      "Replay": { type: "action" },
+      "Copy settings": { type: "action" },
+    }, {
+      onAction: (name) => {
+        if (name === "Replay") resetView();   // same as pressing R: back to the start and the reveal plays again
+        else if (name === "Copy settings") navigator.clipboard?.writeText(JSON.stringify({ tourAt: REVEAL.tourAt, seconds: REVEAL.seconds }, null, 2)).catch(() => {});
+      },
+    }).subscribe((v) => {
+      REVEAL.tourAt = v["Tour starts at (%)"] / 100;
+      if (v["Reveal duration (s)"] !== REVEAL.seconds) { REVEAL.seconds = v["Reveal duration (s)"]; if (revealU) revealU.speed.value = 1 / REVEAL.seconds; }
+      try { localStorage.setItem(TUNE_KEY, JSON.stringify({ tourAt: REVEAL.tourAt, seconds: REVEAL.seconds })); } catch {}
+    }, false);
+  };
+  document.head.append(js);
+}
 
 $("loader").classList.add("done");
 if (AUTHOR) {
@@ -3561,6 +3786,18 @@ if (!AUTHOR) {
 }
 if (AUTHOR) {
   $("coords").hidden = false;
+  // click the coordinates to copy them (world, splat and look lines as plain text)
+  $("coords").title = "Click to copy";
+  $("coords").addEventListener("click", async () => {
+    const txt = $("coords").textContent.replace(/[ \t]+/g, " ").trim();
+    let ok = false;
+    try { await navigator.clipboard.writeText(txt); ok = true; } catch (e) {
+      const ta = document.createElement("textarea");
+      ta.value = txt; ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand("copy"); } catch (e2) {} ta.remove();
+    }
+    hudFlash(ok ? "Coordinates copied" : "Couldn't copy");
+  });
   document.body.classList.add("author");
   const pb = $("ptsBtn");
   pb.hidden = false;
@@ -3574,7 +3811,7 @@ if (AUTHOR) {
   pb.classList.add("on");
   const eb = $("editBtn");
   eb.hidden = false;
-  eb.addEventListener("click", () => setEditing(!editing));
+  eb.addEventListener("click", pressEdit);
 }
 
 /* ------------------------------------------------------------------ *
@@ -4221,8 +4458,8 @@ function setPreview(on) {
     $("pts").hidden = true;
     selectPoint(-1);
     if (curve) {
-      if (mode !== "tour") setMode("tour");
-      tourU = tourTarget = 0;
+      // Preview opens in free explore, right where the camera is standing (visitors can start the tour from the timeline)
+      if (mode === "tour") setMode("free");
       playing = false;
       $("playBtn").textContent = "▶";
     }
