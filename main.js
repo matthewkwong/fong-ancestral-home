@@ -3335,7 +3335,37 @@ if (AUTHOR) {
   for (const b of document.querySelectorAll("#eraseMode button")) b.addEventListener("click", () => setSelMode(b.dataset.m === "rem"));
   for (const b of document.querySelectorAll("#eraseTool button")) b.addEventListener("click", () => setTool(b.dataset.t));
   // Merge: size and place the box over the section you want, then copy exactly where it is (world + splat-file coordinates) and how many points are inside
+  async function penCopy() {
+    const sel = prismTester({ pts: penState.pts, n: penState.n, front: penState.front, back: penState.back }), gone = eraseList.map(shapeTester), P = splatWorldPositions(), N = P.length / 3;
+    const inb = (b, x, y, z) => x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5];
+    let n = 0;
+    for (let i = 0; i < N; i++) {
+      const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
+      if (!inb(sel.box, x, y, z) || !sel.test(x, y, z)) continue;
+      let dead = false;
+      for (const g of gone) if (inb(g.box, x, y, z) && g.test(x, y, z)) { dead = true; break; }
+      if (!dead) n++;
+    }
+    const r4 = (v) => +v.toFixed(4), pn = penState.n, W = penState.pts.map((p) => p.map(r4));
+    const out = {
+      what: "Merge section: the splats inside this traced outline, extruded along its normal (points deleted with the Cleanup tool are excluded)",
+      shape: "outline",
+      points_inside: n,
+      world: { polygon: W, normal: pn.map(r4), front_m: penState.front, back_m: penState.back, note: "world: x right, y up, z toward the viewer. polygon = the traced corners in order, lying on one plane. A point is inside when its offset along the normal is between -back_m and +front_m and its projection on the plane falls inside the polygon. normal points toward the side you traced from (front)." },
+      splat_file: { polygon: W.map((p) => [p[0], r4(-p[2]), p[1]]), normal: [r4(pn[0]), r4(-pn[2]), r4(pn[1])], front_m: penState.front, back_m: penState.back, note: "the same prism in the splat file's own axes (x, y = -world z, z = up = world y)." },
+      splat: SPLAT_URL
+    };
+    const txt = JSON.stringify(out, null, 2);
+    let ok = false;
+    try { await navigator.clipboard.writeText(txt); ok = true; } catch (e) {
+      const ta = document.createElement("textarea"); ta.value = txt; ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand("copy"); } catch (e2) {} ta.remove();
+    }
+    $("eraseMsg").textContent = ok ? "Copied the outline for merge (" + n.toLocaleString() + " points). Paste it to Claude." : "Couldn't copy.";
+    hudFlash(ok ? "Copied for merge" : "Couldn't copy");
+  }
   $("mergeCopy").addEventListener("click", async () => {
+    if (penReady()) return penCopy();
     if (!boxState.on) return hudFlash("Place the box over the section first");
     const sh = boxState.shape === "sphere" ? "sphere" : "box", c = boxState.c, s = boxState.s, yaw = boxState.yaw, pitch = boxState.pitch || 0, roll = boxState.roll || 0;
     const sel = shapeTester({ t: sh, c, s, yaw, pitch, roll }), gone = eraseList.map(shapeTester), P = splatWorldPositions(), N = P.length / 3;
