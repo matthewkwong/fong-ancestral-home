@@ -18,16 +18,36 @@ import { bakeFile } from "./bake.mjs";
 const readJ = (f) => { try { return JSON.parse(fs.readFileSync(path.join(root, f), "utf8")); } catch { return null; } };
 const bake = { state: "idle", removed: 0, total: 0, error: "", file: "" };
 let pending = null, baking = false;
-function queueBake(data) { pending = data; if (!baking) runBake(); }
+function queueBake(data, name) { pending = { data, name }; if (!baking) runBake(); }
+
+// ---- erase marks are kept PER SPLAT: erase-<splat name>.json, and every save bakes into the splat named in the page's URL (?splat=...) ----
+const stemOf = (n) => n.replace(/\.spz$/i, "");
+const cfgName = () => decodeURIComponent(String((readJ("config.json") || {}).splat || "").split("?")[0].split("/").pop());
+// only plain .spz files that really are in the site folder (never .original.spz, never a path)
+const safeSplat = (n) => { n = String(n || ""); return /^[\w.\- ()]+\.spz$/i.test(n) && !n.includes("..") && !/\.original\.spz$/i.test(n) && fs.existsSync(path.join(root, n)) ? n : null; };
+const eraseFile = (name) => "erase-" + stemOf(name) + ".json";
+// one-time migration of the old single erase.json (it belonged to whatever config.json named) to the per-splat layout
+try {
+  const cn = cfgName(), oldF = path.join(root, "erase.json");
+  if (cn && fs.existsSync(oldF) && !fs.existsSync(path.join(root, eraseFile(cn)))) {
+    fs.copyFileSync(oldF, path.join(root, eraseFile(cn)));
+    const bdir = path.join(root, "erase-backups"), stem = stemOf(cn);
+    if (fs.existsSync(bdir)) for (const n of fs.readdirSync(bdir)) {
+      if (n.includes("__")) continue;
+      const m1 = n.match(/^(erase|named)-(.+\.json)$/);
+      if (m1) fs.renameSync(path.join(bdir, n), path.join(bdir, m1[1] + "-" + stem + "__" + m1[2]));
+    }
+    console.log("migrated erase.json and its backups to " + eraseFile(cn) + " (erase.json itself is left untouched)");
+  }
+} catch (e) { console.error("erase migration skipped:", e.message); }
 function runBake() {
   baking = true;
   setTimeout(() => {
-    const data = pending; pending = null;
+    const { data, name } = pending; pending = null;
     try {
       bake.state = "working"; bake.error = "";
       const cfg = readJ("config.json") || {};
-      const name = decodeURIComponent(String(cfg.splat || "").split("?")[0].split("/").pop());
-      if (!name.endsWith(".spz") || !fs.existsSync(path.join(root, name))) throw new Error(name + " is not in the site folder");
+      if (!safeSplat(name)) throw new Error(name + " is not a .spz file in the site folder");
       // the splat file is updated in place. The untouched original is kept once as <name>.original.spz, and every update starts from it,
       // so removing a mark brings those splats back.
       const orig = name.replace(/\.spz$/, ".original.spz");
@@ -51,20 +71,23 @@ http.createServer((req, res) => {
     req.on("end", () => {
       try {
         const data = JSON.parse(body);
-        // keep the previous erase.json as a dated backup (last 60) so a bad save can be undone from the panel
-        const cur = path.join(root, "erase.json"), bdir = path.join(root, "erase-backups");
+        const name = safeSplat(data.splat);
+        if (!name) { res.writeHead(400).end("the page is not showing a .spz file from the site folder. Open it as ?author&splat=<name>.spz"); return; }
+        const stem = stemOf(name);
+        // keep the previous marks for this splat as a dated backup (last 60) so a bad save can be undone from the panel
+        const cur = path.join(root, eraseFile(name)), bdir = path.join(root, "erase-backups");
         if (fs.existsSync(cur)) {
           const old = fs.readFileSync(cur, "utf8");
           if (old !== JSON.stringify(data, null, 2)) {
             fs.mkdirSync(bdir, { recursive: true });
-            fs.writeFileSync(path.join(bdir, "erase-" + new Date().toISOString().replace(/[:.]/g, "-") + ".json"), old);
-            const all = fs.readdirSync(bdir).filter((n) => n.startsWith("erase-") && n.endsWith(".json")).sort(); // named versions ("named-...") are never deleted
+            fs.writeFileSync(path.join(bdir, "erase-" + stem + "__" + new Date().toISOString().replace(/[:.]/g, "-") + ".json"), old);
+            const all = fs.readdirSync(bdir).filter((n) => n.startsWith("erase-" + stem + "__") && n.endsWith(".json")).sort(); // named versions ("named-...") are never deleted
             for (const n of all.slice(0, Math.max(0, all.length - 60))) fs.unlinkSync(path.join(bdir, n));
           }
         }
         fs.writeFileSync(cur, JSON.stringify(data, null, 2));
         res.writeHead(200).end("ok");
-        queueBake(data);
+        queueBake(data, name);
       } catch { res.writeHead(400).end("bad json"); }
     });
     return;
@@ -75,12 +98,13 @@ http.createServer((req, res) => {
     req.on("data", (c) => { body += c; if (body.length > 1e4) req.destroy(); });
     req.on("end", () => {
       try {
-        const { name } = JSON.parse(body), label = String(name || "").trim().slice(0, 80);
-        if (!label) throw new Error("no name");
-        const cur = JSON.parse(fs.readFileSync(path.join(root, "erase.json"), "utf8"));
+        const { name, splat } = JSON.parse(body), label = String(name || "").trim().slice(0, 80);
+        const sp = safeSplat(splat);
+        if (!label || !sp) throw new Error("no name");
+        const cur = JSON.parse(fs.readFileSync(path.join(root, eraseFile(sp)), "utf8"));
         const bdir = path.join(root, "erase-backups"); fs.mkdirSync(bdir, { recursive: true });
         const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "version";
-        fs.writeFileSync(path.join(bdir, "named-" + new Date().toISOString().replace(/[:.]/g, "-") + "-" + slug + ".json"), JSON.stringify({ ...cur, label }, null, 2));
+        fs.writeFileSync(path.join(bdir, "named-" + stemOf(sp) + "__" + new Date().toISOString().replace(/[:.]/g, "-") + "-" + slug + ".json"), JSON.stringify({ ...cur, label }, null, 2));
         res.writeHead(200).end("ok");
       } catch { res.writeHead(400).end("bad request"); }
     });
@@ -88,13 +112,21 @@ http.createServer((req, res) => {
   }
   if (req.method === "GET" && url.pathname === "/__erase-backups") {
     const bdir = path.join(root, "erase-backups"); let list = [];
+    const sp = safeSplat(url.searchParams.get("splat")), pre = sp ? [("erase-" + stemOf(sp) + "__"), ("named-" + stemOf(sp) + "__")] : [];
     try {
-      list = fs.readdirSync(bdir).filter((n) => n.endsWith(".json")).sort().reverse().map((name) => {
+      list = fs.readdirSync(bdir).filter((n) => n.endsWith(".json") && pre.some((p) => n.startsWith(p))).sort().reverse().map((name) => {
         let count = 0, label = ""; try { const j = JSON.parse(fs.readFileSync(path.join(bdir, name), "utf8")); count = (j.spheres || []).length; label = String(j.label || ""); } catch {}
         return { name, count, label, time: fs.statSync(path.join(bdir, name)).mtimeMs };
       }).sort((a, b) => b.time - a.time);
     } catch {}
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(list));
+    return;
+  }
+  // author tool: the marks saved for one splat (empty list if it has none yet)
+  if (req.method === "GET" && url.pathname === "/__erase-file") {
+    const sp = safeSplat(url.searchParams.get("splat"));
+    const j = sp ? readJ(eraseFile(sp)) : null;
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(j || { spheres: [] }));
     return;
   }
   if (req.method === "GET" && url.pathname === "/__bake-status") {

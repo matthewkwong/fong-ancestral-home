@@ -25,16 +25,26 @@ function replaceFile(tmp, out) {
   }
 }
 
-// marks: [{ p:[x,y,z] (world), r } or { t:"box", c:[x,y,z] (world), s:[w,h,d] metres, yaw (degrees about up) }]; orientation: index into ORI. Writes `out` (atomically). Returns { total, removed, per:[count per mark] }.
+// marks: [{ p:[x,y,z] (world), r } or { t:"box", c:[x,y,z] (world), s:[w,h,d] metres, yaw, pitch, roll (degrees; turn = Ry*Rx*Rz) }]; orientation: index into ORI. Writes `out` (atomically). Returns { total, removed, per:[count per mark] }.
+// inverse (transpose) of the turn Ry(yaw) * Rx(pitch) * Rz(roll), degrees: takes a world offset into the shape's own frame
+function invTurn(m) {
+  const d = Math.PI / 180, y = (m.yaw || 0) * d, x = (m.pitch || 0) * d, z = (m.roll || 0) * d;
+  const cy = Math.cos(y), sy = Math.sin(y), cx = Math.cos(x), sx = Math.sin(x), cz = Math.cos(z), sz = Math.sin(z);
+  // R = Ry * Rx * Rz
+  const r = [
+    cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz, sy * cx,
+    cx * sz, cx * cz, -sx,
+    -sy * cz + cy * sx * sz, sy * sz + cy * sx * cz, cy * cx,
+  ];
+  return [r[0], r[3], r[6], r[1], r[4], r[7], r[2], r[5], r[8]]; // transpose
+}
 export function bakeFile({ src, marks, orientation = 0, out }) {
   const R = rot(ORI[orientation] || [0, 0, 0]); // world = R * file, so file = R^T * world
   const boxes = marks.filter((m) => m.t === "box").map((m) => {
-    const th = ((m.yaw || 0) * Math.PI) / 180;
-    return { c: m.c, cs: Math.cos(th), sn: Math.sin(th), h: [m.s[0] / 2, m.s[1] / 2, m.s[2] / 2], n: 0 }; // a cube turned about the world up axis
+    return { c: m.c, T: invTurn(m), h: [m.s[0] / 2, m.s[1] / 2, m.s[2] / 2], n: 0 }; // a cube, turned (and tilted) any way
   });
   const spheres = marks.filter((m) => m.t === "sphere").map((m) => { // a sphere (an ellipsoid if stretched), turned like the cube
-    const th = ((m.yaw || 0) * Math.PI) / 180;
-    return { c: m.c, cs: Math.cos(th), sn: Math.sin(th), h: [m.s[0] / 2, m.s[1] / 2, m.s[2] / 2], n: 0 };
+    return { c: m.c, T: invTurn(m), h: [m.s[0] / 2, m.s[1] / 2, m.s[2] / 2], n: 0 };
   });
   const balls = marks.filter((m) => m.t !== "box" && m.t !== "sphere").map((m) => ({
     c: [R[0][0] * m.p[0] + R[1][0] * m.p[1] + R[2][0] * m.p[2], R[0][1] * m.p[0] + R[1][1] * m.p[1] + R[2][1] * m.p[2], R[0][2] * m.p[0] + R[1][2] * m.p[1] + R[2][2] * m.p[2]],
@@ -58,12 +68,12 @@ export function bakeFile({ src, marks, orientation = 0, out }) {
     for (const b of boxes) {
       // world = R * file; then into the cube's own frame (undo its turn about the up axis)
       const wx = R[0][0] * x + R[0][1] * y + R[0][2] * z - b.c[0], wy = R[1][0] * x + R[1][1] * y + R[1][2] * z - b.c[1], wz = R[2][0] * x + R[2][1] * y + R[2][2] * z - b.c[2];
-      const lx = b.cs * wx - b.sn * wz, lz = b.sn * wx + b.cs * wz;
-      if (lx >= -b.h[0] && lx <= b.h[0] && wy >= -b.h[1] && wy <= b.h[1] && lz >= -b.h[2] && lz <= b.h[2]) { b.n++; if (keep[i]) { keep[i] = 0; removed++; } }
+      const T = b.T, lx = T[0] * wx + T[1] * wy + T[2] * wz, ly = T[3] * wx + T[4] * wy + T[5] * wz, lz = T[6] * wx + T[7] * wy + T[8] * wz;
+      if (lx >= -b.h[0] && lx <= b.h[0] && ly >= -b.h[1] && ly <= b.h[1] && lz >= -b.h[2] && lz <= b.h[2]) { b.n++; if (keep[i]) { keep[i] = 0; removed++; } }
     }
     for (const b of spheres) {
       const wx = R[0][0] * x + R[0][1] * y + R[0][2] * z - b.c[0], wy = R[1][0] * x + R[1][1] * y + R[1][2] * z - b.c[1], wz = R[2][0] * x + R[2][1] * y + R[2][2] * z - b.c[2];
-      const lx = (b.cs * wx - b.sn * wz) / b.h[0], ly = wy / b.h[1], lz = (b.sn * wx + b.cs * wz) / b.h[2];
+      const T = b.T, lx = (T[0] * wx + T[1] * wy + T[2] * wz) / b.h[0], ly = (T[3] * wx + T[4] * wy + T[5] * wz) / b.h[1], lz = (T[6] * wx + T[7] * wy + T[8] * wz) / b.h[2];
       if (lx * lx + ly * ly + lz * lz <= 1) { b.n++; if (keep[i]) { keep[i] = 0; removed++; } }
     }
     for (const b of balls) {
