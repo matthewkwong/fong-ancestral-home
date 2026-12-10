@@ -697,6 +697,16 @@ overlay.add(markers);
 
 let speedOn = false, speedDirty = true, speedLast = -1, speedDrag = null, speedHover = null, speedYMax = 0, gSel = new Set(); // gSel: points picked together in the graph
 let editing = false; // author: point-editing mode (drag points, add on line)
+let motionOn = false, motionBeforePreview = false; // author: Motion shows the path in the scene plus Auto-pace and Graphs
+function setMotion(on) {
+  motionOn = !!on;
+  document.body.classList.toggle("motion", motionOn);
+  const b = $("motionBtn"); if (b) b.classList.toggle("on", motionOn);
+  if (motionOn) requestAnimationFrame(() => { if (speedOn) drawSpeed(); });
+}
+function pressMotion() { // Motion closes Erase / Merge first, like Edit does
+  if (eraseOn) { editBeforeErase = false; setErase(false); setMotion(true); } else setMotion(!motionOn);
+}
 function setEditing(on) {
   editing = !!on;
   const b = $("editBtn");
@@ -2784,8 +2794,9 @@ function frame(now) {
   if (AUTHOR) {
     // hide the route decorations while previewing so they do not clutter the shot
     boxTick();
-    markers.visible = mode !== "tour" && !preview && !eraseOn;
-    if (pathLine) pathLine.visible = mode !== "tour" && !preview && !eraseOn;
+    const showPath = (motionOn || editing) && mode !== "tour" && !preview && !eraseOn; // the path and numbered chapters in the scene belong to Motion (and Edit, which drags them)
+    markers.visible = showPath;
+    if (pathLine) pathLine.visible = showPath;
     // keep number labels a steady size on screen, near or far
     for (const m of markers.children) {
       if (!m.isSprite) continue;
@@ -3812,6 +3823,8 @@ if (AUTHOR) {
   const eb = $("editBtn");
   eb.hidden = false;
   eb.addEventListener("click", pressEdit);
+  $("motionBtn").hidden = false;
+  $("motionBtn").addEventListener("click", pressMotion);
 }
 
 /* ------------------------------------------------------------------ *
@@ -3979,7 +3992,7 @@ function drawMarquee(c) {
   c.strokeStyle = "#b388ff"; c.lineWidth = 1; c.setLineDash([4, 3]); c.strokeRect(x + 0.5, y + 0.5, w, h); c.setLineDash([]);
 }
 function drawSpeed() {
-  if (!speedOn || !$("speedPanel") || !document.body.classList.contains("editing")) return;
+  if (!speedOn || !$("speedPanel") || !document.body.classList.contains("motion")) return;
   const cv = $("speedCv"), m = gTab === "speed" ? speedModel() : null;
   const dpr = Math.min(window.devicePixelRatio || 1, 2), g = speedGeom();
   if (!g.W || !g.H) return;
@@ -4445,6 +4458,7 @@ if (AUTHOR) {
 function setPreview(on) {
   if (!AUTHOR || preview === on) return;
   if (on && editing) setEditing(false);
+  if (on) { motionBeforePreview = motionOn; setMotion(false); } else if (motionBeforePreview) { motionBeforePreview = false; setMotion(true); }
   preview = on;
   const pb = $("ptsBtn");
   document.body.classList.toggle("author", !on);
