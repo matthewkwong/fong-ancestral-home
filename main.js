@@ -2266,7 +2266,7 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     return stepHistory(k === "y" || e.shiftKey ? 1 : -1);
   }
-  if (k === "r" && !e.ctrlKey && !e.metaKey) return resetView();
+  if (k === "r" && !e.ctrlKey && !e.metaKey && !(AUTHOR && !preview && eraseOn && tool === "box")) return resetView(); // in Erase / Merge with the box, R is Rotate instead
   if (AUTHOR && !preview && (e.key === "`" || e.code === "Backquote") && !e.ctrlKey && !e.metaKey) {
     // ` shows / hides the author help panel
     e.preventDefault();
@@ -3138,7 +3138,7 @@ function boxTick() { // handles keep the same size on screen, near or far
     h.scale.setScalar(Math.max(0.01, camera.position.distanceTo(h.getWorldPosition(_bv)) * (h.userData.h === 6 ? 0.018 : 0.013)));
   }
   for (const R of boxObj.userData.rings) {
-    R.rg.visible = on && boxMode === "move" && boxState.shape !== "sphere"; // a ball has nothing to turn
+    R.rg.visible = on && boxMode === "rotate" && boxState.shape !== "sphere"; // Rotate mode (R) shows the rings; a ball has nothing to turn
     if (!R.rg.visible) continue;
     const d = camera.position.distanceTo(R.rg.getWorldPosition(_bv)), s = boxState.s;
     const pr = R.axis === "y" ? Math.hypot(s[0], s[2]) : R.axis === "x" ? Math.hypot(s[1], s[2]) : Math.hypot(s[0], s[1]);
@@ -3188,14 +3188,16 @@ const HELP = {
   sphere: "Everything inside the sphere turns yellow. Press Delete to remove it. Click the scene to put the sphere there.",
 };
 function setBoxMode(m) {
+  if (m === "rotate" && boxState.shape === "sphere") m = "move"; // a ball has nothing to turn
   boxMode = m;
   for (const b of document.querySelectorAll("#boxMode button")) b.classList.toggle("on", b.dataset.m === m);
   // the instructions live in tooltips (hover Move, Resize, or the (i) next to them)
   const sph = boxState.shape === "sphere", what = sph ? "sphere" : "cube";
-  const moveTip = "Drag an arrow to move the " + what + " along that direction (red = X, green = up, blue = Z), or the white dot to move it any way. Shift with the white dot = up and down only." + (sph ? "" : " Drag the green ring to turn it, the red ring to tilt it forward or back, the blue ring to lean it sideways (Shift = steps of 15°).");
+  const moveTip = "Drag an arrow to move the " + what + " along that direction (red = X, green = up, blue = Z), or the white dot to move it any way. Shift with the white dot = up and down only." + (sph ? "" : " Press R (or Rotate) to turn it.");
+  const rotTip = "Drag the green ring to turn the cube, the red ring to tilt it forward or back, the blue ring to lean it sideways (Shift = steps of 15°). Press R again to go back to moving.";
   const sizeTip = "Drag a yellow dot to " + (sph ? "make the sphere bigger or smaller" : "stretch that face of the cube") + "." + (sph ? " The side you grab follows the pointer." : " The opposite face stays put.");
-  const mb = document.querySelectorAll("#boxMode button"); mb[0].title = moveTip + " (1)"; mb[1].title = sizeTip + " (2)";
-  $("boxInfo").title = m === "move" ? moveTip : sizeTip;
+  const mb = document.querySelectorAll("#boxMode button"); mb[0].title = moveTip + " (1)"; mb[1].title = sizeTip + " (2)"; mb[2].title = rotTip; mb[2].hidden = sph;
+  $("boxInfo").title = m === "move" ? moveTip : m === "rotate" ? rotTip : sizeTip;
   boxApply();
 }
 function setTool(t) {
@@ -3637,6 +3639,7 @@ if (AUTHOR) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return false;
     if (k === "b") { setTool("brush"); return true; }
     if (tool === "box" && (k === "1" || k === "2")) { setBoxMode(k === "1" ? "move" : "size"); return true; }
+    if (tool === "box" && k === "r" && boxState.shape !== "sphere") { setBoxMode(boxMode === "rotate" ? "move" : "rotate"); return true; } // R: show the rotate rings (off by default)
     if (k === "n") { setTool("box"); return true; }
     if (k === "x") { setSelMode(!selRemoveMode); return true; }
     if (k === "o") { eraseRings = !eraseRings; applyView(); return true; }
