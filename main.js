@@ -3818,8 +3818,7 @@ if (AUTHOR) {
   };
   pb.addEventListener("click", togglePts);
   window.__togglePts = togglePts;
-  $("pts").hidden = false;
-  pb.classList.add("on");
+  $("pts").hidden = true; // the Chapters list starts closed in the editor; open it with the Chapters button
   const eb = $("editBtn");
   eb.hidden = false;
   eb.addEventListener("click", pressEdit);
@@ -4480,8 +4479,7 @@ function setPreview(on) {
     renderChapters();
   } else {
     pb.hidden = false;
-    $("pts").hidden = false;
-    pb.classList.add("on");
+    $("pts").hidden = true;
     if (mode === "tour") setMode("free");
     rebuildPath();
     hudFlash("Back to editing");
