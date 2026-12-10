@@ -2794,7 +2794,7 @@ function frame(now) {
   if (AUTHOR) {
     // hide the route decorations while previewing so they do not clutter the shot
     boxTick();
-    const showPath = (motionOn || editing) && mode !== "tour" && !preview && !eraseOn; // the path and numbered chapters in the scene belong to Motion (and Edit, which drags them)
+    const showPath = motionOn && mode !== "tour" && !preview && !eraseOn; // the path and numbered chapters in the scene only show in Motion
     markers.visible = showPath;
     if (pathLine) pathLine.visible = showPath;
     // keep number labels a steady size on screen, near or far
