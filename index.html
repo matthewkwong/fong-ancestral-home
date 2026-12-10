@@ -210,7 +210,7 @@
     border-radius:6px; font-size:12px; white-space:nowrap; opacity:0; pointer-events:none; transition:.15s; }
   .ch:hover span { opacity:1; }
   .ch:hover i { transform:scale(1.3); background:var(--ch-now); }
-  body.previewing #paceBtn, body.previewing #editBtn, body.previewing #eraseBtn, body.previewing #colBtn, body.previewing #colPanel { display:none; }
+  body.previewing #paceBtn, body.previewing #editBtn, body.previewing #eraseBtn, body.previewing #mergeBtn, body.previewing #motionBtn, body.previewing #colBtn, body.previewing #colPanel { display:none; }
   body.author #hint { max-width:min(420px, max(180px, calc(100vw - 800px))); }
   #prevBtn.on { background:var(--ch-now); color:var(--on-accent); }
   /* active-state styles for the toggle buttons (pick one in UI Settings > Active style) */
@@ -327,7 +327,8 @@
   }
   /* author helpers: live coordinates, and a small window showing how the selected point will look in the tour */
   #coords { position:fixed; left:20px; bottom:calc(var(--uh) + var(--gh)); z-index:2; padding:7px 11px; border-radius:9px; background:rgb(20 20 22 / var(--ui-a,.75)); border:1px solid #ffffff1f;
-    color:#f3efe8; font:12px/1.5 ui-monospace,Consolas,monospace; font-variant-numeric:tabular-nums; pointer-events:none; white-space:pre; }
+    color:#f3efe8; font:12px/1.5 ui-monospace,Consolas,monospace; font-variant-numeric:tabular-nums; pointer-events:auto; cursor:pointer; white-space:pre; }
+  #coords:hover { border-color:#ffffff55; }
   #coords i { font-style:normal; color:var(--dim); }
   #erasePanel { position:fixed; right:20px; bottom:calc(var(--uh) + var(--gh)); z-index:2; width:300px; padding:10px 12px; border-radius:10px; background:#141416e6; border:1px solid #ffffff22; color:#f3efe8; font-size:12px; line-height:1.45; }
   #erasePanel[hidden] { display:none; }
@@ -344,7 +345,8 @@
   #eraseAsk b { display:block; font-size:15px; margin-bottom:6px; } #eraseAsk .row { display:flex; gap:8px; margin-top:14px; flex-wrap:wrap; }
   #eraseAsk button { background:#ffffff1c; color:var(--fg); border:1px solid #ffffff2a; border-radius:6px; padding:6px 12px; cursor:pointer; font-size:13px; } #eraseAsk button.primary { background:var(--ch-now); border-color:var(--ch-now); color:var(--on-accent); font-weight:600; }
   #erasePanel button:hover { background:#ffffff30; }
-  #eraseBtn.on { background:var(--ch-now); color:var(--on-accent); }
+  #eraseBtn.on, #mergeBtn.on, #motionBtn.on { background:var(--ch-now); color:var(--on-accent); }
+  body:not(.merging) #eraseTool [data-t="pen"], body:not(.merging) #secMerge, body.merging #erasePanel .eraseOnly, body.merging #secBrush, body.merging #eraseTool [data-t="brush"] { display:none !important; }
   #erasePanel .seg { display:inline-flex; } #erasePanel .seg button { border-radius:0; } #erasePanel .seg button:first-child { border-radius:6px 0 0 6px; } #erasePanel .seg button:last-child { border-radius:0 6px 6px 0; margin-left:-1px; }
   #erasePanel #eraseTool button { display:inline-flex; align-items:center; gap:6px; } #erasePanel #eraseTool svg { flex:none; display:block; }
   #erasePanel .seg button.on { background:var(--ch-now); color:var(--on-accent); border-color:var(--ch-now); }
@@ -411,18 +413,18 @@
   #pip .pipGrip:hover { opacity:1; }
   #pipChip { position:fixed; right:20px; bottom:calc(var(--uh) + var(--gh)); z-index:2; height:32px; padding:0 12px; border-radius:8px; display:flex; align-items:center; gap:7px; background:rgb(20 20 22 / var(--ui-a,.75)); backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); color:#f3efe8; border:1px solid #ffffff2a; font-size:12px; cursor:pointer; }
   /* Edit on/off: the author buttons stagger in (starting next to Edit) and stagger back out in reverse, easing in and out; their width collapses so the row slides smoothly */
-  #ctBtn, #eraseBtn, #speedBtn, #paceBtn { max-width:200px; overflow:hidden; white-space:nowrap;
+  #ctBtn, #mergeBtn, #eraseBtn, #speedBtn, #paceBtn { max-width:200px; overflow:hidden; white-space:nowrap;
     transition:opacity .34s cubic-bezier(.65,0,.35,1), transform .34s cubic-bezier(.65,0,.35,1), max-width .4s cubic-bezier(.65,0,.35,1), padding .4s cubic-bezier(.65,0,.35,1), margin .4s cubic-bezier(.65,0,.35,1), border-width .4s, visibility .4s, background .2s, color .2s; }
   #ctBtn { transition-delay:0s,0s,0s,0s,0s,0s,0s,0s,0s; } #eraseBtn { transition-delay:.06s,.06s,.06s,.06s,.06s,.06s,.06s,0s,0s; }
   #speedBtn { transition-delay:.12s,.12s,.12s,.12s,.12s,.12s,.12s,0s,0s; } #paceBtn { transition-delay:.18s,.18s,.18s,.18s,.18s,.18s,.18s,0s,0s; }
-  body:not(.editing):not(.erasing) #eraseBtn, body:not(.editing):not(.erasing) #speedBtn, body:not(.editing):not(.erasing) #paceBtn, body.author:not(.editing):not(.erasing):not(.previewing) #ctBtn {
+  body:not(.editing):not(.erasing) #mergeBtn, body:not(.editing):not(.erasing) #eraseBtn, body:not(.motion):not(.erasing) #speedBtn, body:not(.motion):not(.erasing) #paceBtn, body.author:not(.editing):not(.erasing):not(.previewing) #ctBtn {
     max-width:0; padding-left:0; padding-right:0; margin-right:-8px; border-width:0; opacity:0; transform:translateX(14px) scale(.94); visibility:hidden; pointer-events:none; }
-  body:not(.editing):not(.erasing) #paceBtn, body.author:not(.editing):not(.erasing):not(.previewing) #ctBtn { transition-delay:0s,0s,0s,0s,0s,0s,0s,0s,0s; }
-  body:not(.editing):not(.erasing) #paceBtn { transition-delay:0s,0s,0s,0s,0s,0s,0s,0s,0s; }
-  body:not(.editing):not(.erasing) #speedBtn { transition-delay:.06s,.06s,.06s,.06s,.06s,.06s,.06s,0s,0s; }
+  body:not(.motion):not(.erasing) #paceBtn, body.author:not(.editing):not(.erasing):not(.previewing) #ctBtn { transition-delay:0s,0s,0s,0s,0s,0s,0s,0s,0s; }
+  body:not(.motion):not(.erasing) #paceBtn { transition-delay:0s,0s,0s,0s,0s,0s,0s,0s,0s; }
+  body:not(.motion):not(.erasing) #speedBtn { transition-delay:.06s,.06s,.06s,.06s,.06s,.06s,.06s,0s,0s; }
   body:not(.editing):not(.erasing) #eraseBtn { transition-delay:.12s,.12s,.12s,.12s,.12s,.12s,.12s,0s,0s; }
   body.author:not(.editing):not(.erasing):not(.previewing) #ctBtn { transition-delay:.18s,.18s,.18s,.18s,.18s,.18s,.18s,0s,0s; }
-  @media (prefers-reduced-motion:reduce) { #ctBtn, #eraseBtn, #speedBtn, #paceBtn { transition:none !important; } }
+  @media (prefers-reduced-motion:reduce) { #ctBtn, #mergeBtn, #eraseBtn, #speedBtn, #paceBtn { transition:none !important; } }
   /* notices: identical look to the controls hint (same frosted pill, border, shadow and type). At the top centre, dropping below anything it would touch. */
   #flash { position:fixed; left:50%; top:74px; transform:translate(-50%,-8px); max-width:min(560px, calc(100vw - 40px));
     padding:8px 14px; border-radius:10px; background:rgb(20 20 22 / var(--ui-a,.75)); backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); -webkit-backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); border:1px solid #ffffff1f; box-shadow:0 4px 18px #0006;
@@ -438,12 +440,14 @@
   #paceBtn.on { background:var(--ch-now); color:var(--on-accent); }
   :root { --gh:0px; --gph:300px; --uh:96px; }
   body.author { --uh:100px; }
-  body.speedon.editing { --gh:calc(var(--gph) + 12px); }
+  /* in Preview's free explore the playbar slides away, so the coordinates drop to the bottom corner; they rise again when the bar is back (tour) */
+  body.previewing[data-mode="free"] { --uh:20px; }
+  body.speedon.motion { --gh:calc(var(--gph) + 12px); }
   #speedGrip { position:absolute; left:0; right:0; top:-5px; height:10px; cursor:ns-resize; z-index:4; display:flex; justify-content:center; align-items:center; }
   #speedGrip::after { content:""; width:44px; height:4px; border-radius:2px; background:#f5f3f140; }
   #speedGrip:hover::after { background:#ffffff90; }
   #speedPanel { position:absolute; left:0; right:0; bottom:calc(100% + 12px); height:var(--gph); z-index:3; border-radius:10px; background:#141416f2; border:1px solid #ffffff22; color:#f3efe8; font-size:12px; backdrop-filter:blur(var(--ui-blur,4px)) saturate(var(--ui-sat,50%)); display:flex; flex-direction:column; }
-  #speedPanel[hidden], body:not(.editing) #speedPanel { display:none; }
+  #speedPanel[hidden], body:not(.motion) #speedPanel, body:not(.motion) #pacePanel { display:none; }
   #speedPanel .spHead { display:flex; align-items:center; gap:12px; padding:7px 10px 0; }
   #speedPanel .spHead b { color:#f5f3f1; font-weight:600; }
   #speedPanel .spHead span { color:#d8d3ca; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -466,9 +470,11 @@
   <div id="ptsRow">
     <button id="paceBtn" hidden title="Spread the chapters over a set time with comfortable speed and turns">Auto-pace</button>
     <button id="speedBtn" hidden title="Graphs of speed, look direction and height along the path">Graphs</button>
+    <button id="mergeBtn" hidden title="Place a box over a section and copy its details, to merge that section">Merge</button>
     <button id="eraseBtn" hidden title="Click stray splats to mark them for removal (K)">Erase</button>
     <button id="colBtn" hidden title="Draw collision walls so visitors can't walk through them (B)">Walls</button>
     <button id="ctBtn" hidden title="Try colors and UI transparency live">UI Settings</button>
+    <button id="motionBtn" hidden title="Motion: show the path, Auto-pace and Graphs">Motion</button>
     <button id="editBtn" hidden title="Edit (M)">Edit</button>
     <button id="modeBtn" title="Switch between tour and free roam (T)">Explore freely</button>
     <button id="ptsBtn" hidden title="List of chapters (L)">Chapters</button>
@@ -550,26 +556,36 @@
   <div id="erasePanel" hidden>
     <div class="eHead"><b>Select and delete</b><span id="eraseCount">0 points selected</span></div>
     <div class="eRow" id="eraseHelp"></div>
-    <div class="eSec"><span class="eLab">Tool</span><div class="eCtl"><span class="seg" id="eraseTool"><button data-t="brush" class="on" title="Paint over splats (B)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.6 2.4a1.5 1.5 0 0 0-2.1 0L6.6 7.3l2.1 2.1 4.9-4.9a1.5 1.5 0 0 0 0-2.1z"/><path d="M6.2 8.2C4.4 8 3 9.2 3 10.8c0 .9-.5 1.6-1.2 2 .6.5 1.4.7 2.2.7 1.8 0 3-1.2 3-2.8"/></svg><span>Brush (B)</span></button><button data-t="box" title="A cube that selects everything inside it (N)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8l5.4 2.9v6.6L8 14.2l-5.4-2.9V4.7z"/><path d="M2.6 4.7L8 7.6l5.4-2.9M8 7.6v6.6"/></svg><span>Box (N)</span></button><button data-t="sphere" title="A sphere that selects everything inside it"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><ellipse cx="8" cy="8" rx="6.2" ry="2.4"/><path d="M8 1.8c1.8 1.7 2.8 3.8 2.8 6.2S9.8 12.5 8 14.2M8 1.8C6.2 3.5 5.2 5.6 5.2 8s1 4.5 2.8 6.2"/></svg><span>Sphere</span></button></span></div></div>
+    <div class="eSec"><span class="eLab">Tool</span><div class="eCtl"><span class="seg" id="eraseTool"><button data-t="brush" class="on" title="Paint over splats (B)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.6 2.4a1.5 1.5 0 0 0-2.1 0L6.6 7.3l2.1 2.1 4.9-4.9a1.5 1.5 0 0 0 0-2.1z"/><path d="M6.2 8.2C4.4 8 3 9.2 3 10.8c0 .9-.5 1.6-1.2 2 .6.5 1.4.7 2.2.7 1.8 0 3-1.2 3-2.8"/></svg><span>Brush (B)</span></button><button data-t="box" title="A cube that selects everything inside it (N)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8l5.4 2.9v6.6L8 14.2l-5.4-2.9V4.7z"/><path d="M2.6 4.7L8 7.6l5.4-2.9M8 7.6v6.6"/></svg><span>Box (N)</span></button><button data-t="pen" title="Click points around a section, close the outline, then extend it in front and behind (P)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5l1-3.6 7.6-7.6a1.4 1.4 0 0 1 2 0l.6.6a1.4 1.4 0 0 1 0 2l-7.6 7.6z"/><path d="M9.8 3.7l2.5 2.5"/></svg><span>Pen (P)</span></button><button data-t="sphere" title="A sphere that selects everything inside it"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><ellipse cx="8" cy="8" rx="6.2" ry="2.4"/><path d="M8 1.8c1.8 1.7 2.8 3.8 2.8 6.2S9.8 12.5 8 14.2M8 1.8C6.2 3.5 5.2 5.6 5.2 8s1 4.5 2.8 6.2"/></svg><span>Sphere</span></button></span></div></div>
     <div class="eSec" id="secBrush"><span class="eLab">Brush</span><div class="eCtl">
       <span class="seg" id="eraseMode"><button data-m="add" class="on" title="Add to the selection (X switches, Ctrl flips while held)">Select</button><button data-m="rem" title="Take splats out of the selection (X)">Deselect</button></span>
       <label class="eSl"><input type="range" id="eraseR" min="8" max="200" step="1" value="40"><span id="eraseRv">40 px</span></label><small>[ ] resizes</small>
     </div></div>
+    <div class="eSec" id="secPen" hidden><span class="eLab">Pen</span><div class="eCtl">
+      <div class="dims"><span class="dl">Front</span><label>m <input type="number" id="penFront" min="0.02" max="60" step="0.05" value="0.25"></label></div>
+      <div class="dims"><span class="dl">Back</span><label>m <input type="number" id="penBack" min="0.02" max="60" step="0.05" value="0.25"></label></div>
+      <button id="penCloseBtn" title="Close the outline (Enter)">Close shape</button><button id="penClearBtn" title="Throw the outline away and start again (Esc)">Start over</button>
+    </div></div>
     <div class="eSec" id="secBox" hidden><span class="eLab">Box</span><div class="eCtl">
-      <span class="seg" id="boxMode"><button data-m="move" class="on" title="Arrows and the white dot move the cube (1)">↔ Move (1)</button><button data-m="size" title="Yellow dots stretch the cube (2)">⤢ Resize (2)</button></span><span id="boxInfo" class="info" title="" tabindex="0" aria-label="How the move and resize handles work"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v3.6"/><circle cx="8" cy="5.1" r=".5" fill="currentColor"/></svg></span>
+      <span class="seg" id="boxMode"><button data-m="move" class="on" title="Arrows and the white dot move the cube (1)">↔ Move (1)</button><button data-m="size" title="Yellow dots stretch the cube (2)">⤢ Resize (2)</button><button data-m="rotate" title="Rings turn and tilt the cube (R)">⟳ Rotate (R)</button></span><span id="boxInfo" class="info" title="" tabindex="0" aria-label="How the move and resize handles work"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v3.6"/><circle cx="8" cy="5.1" r=".5" fill="currentColor"/></svg></span>
       <div class="dims"><span class="dl">Position</span><label>X <input type="number" id="boxX" step="0.05" value="0.00"></label><label>Y <input type="number" id="boxY" step="0.05" value="0.00"></label><label>Z <input type="number" id="boxZ" step="0.05" value="0.00"></label></div>
       <div class="dims"><span class="dl">Size</span><label>W <input type="number" id="boxW" min="0.05" max="60" step="0.05" value="1.00"></label><label>H <input type="number" id="boxH" min="0.05" max="60" step="0.05" value="1.00"></label><label>D <input type="number" id="boxD" min="0.05" max="60" step="0.05" value="1.00"></label></div>
       <label class="eSl"><span class="dl">Turn</span><input type="range" id="boxYaw" min="-180" max="180" step="1" value="0"><span id="boxYawV">0°</span></label>
+      <label class="eSl"><span class="dl">Tilt</span><input type="range" id="boxPitch" min="-90" max="90" step="1" value="0"><span id="boxPitchV">0°</span></label>
+      <label class="eSl"><span class="dl">Lean</span><input type="range" id="boxRoll" min="-180" max="180" step="1" value="0"><span id="boxRollV">0°</span></label>
       <button id="boxFace" title="Turn the cube so it faces the camera">Face view</button><button id="boxNew" title="Put a fresh cube in front of the camera">New box</button>
     </div></div>
-    <div class="eSec"><span class="eLab">View</span><div class="eCtl">
+    <div class="eSec eraseOnly"><span class="eLab">View</span><div class="eCtl">
       <span class="seg"><button id="viewRings" title="Each splat as an outline (O)">Rings (O)</button><button id="viewDots" title="Each splat as a dot at its centre (I)">Dots (I)</button></span>
       <label class="eSl">Size <input type="range" id="ringSz" min="0.5" max="4" step="0.1" value="1"><span id="ringSzV">1.0×</span></label>
     </div></div>
-    <div class="eSec"><span class="eLab">Delete</span><div class="eCtl">
+    <div class="eSec" id="secMerge"><span class="eLab">Merge</span><div class="eCtl">
+      <button id="mergeCopy" title="Copies the box's position, size and turn (and how many points are inside) so you can hand it to Claude to merge that section" disabled>Copy box for merge</button>
+    </div></div>
+    <div class="eSec eraseOnly"><span class="eLab">Delete</span><div class="eCtl">
       <button id="eraseDelete" class="danger" title="Delete or Backspace" disabled>Delete selected</button><button id="eraseNone" title="Esc">Select none</button>
     </div></div>
-    <div class="eSec"><span class="eLab">File</span><div class="eCtl"><button id="eraseSave" title="Changes save by themselves; this saves right now">Save now</button><button id="eraseName" title="Give the current version a name so you can come back to it">Name version</button><button id="eraseClear" title="Put every deleted spot back">Restore all</button><select id="eraseBackups" title="Go back to an earlier save"><option>Earlier saves...</option></select><button id="eraseDone">Done (K)</button></div>
+    <div class="eSec eraseOnly"><span class="eLab">File</span><div class="eCtl"><button id="eraseSave" title="Changes save by themselves; this saves right now">Save now</button><button id="eraseName" title="Give the current version a name so you can come back to it">Name version</button><button id="eraseClear" title="Put every deleted spot back">Restore all</button><select id="eraseBackups" title="Go back to an earlier save"><option>Earlier saves...</option></select><button id="eraseDone">Done (K)</button></div>
     <div class="eRow" id="eraseNameRow" style="margin-top:0" hidden><input id="eraseNameIn" type="text" maxlength="80" placeholder="Name, e.g. Courtyard cleaned" autocomplete="off"><button id="eraseNameGo" class="primary">Save name</button></div>
     </div>
     <div class="eRow" id="eraseMsg"></div>
