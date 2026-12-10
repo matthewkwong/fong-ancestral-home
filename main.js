@@ -2794,6 +2794,7 @@ function frame(now) {
   if (AUTHOR) {
     // hide the route decorations while previewing so they do not clutter the shot
     boxTick();
+    penTick();
     const showPath = motionOn && mode !== "tour" && !preview && !eraseOn; // the path and numbered chapters in the scene only show in Motion
     markers.visible = showPath;
     if (pathLine) pathLine.visible = showPath;
@@ -2862,6 +2863,33 @@ function eraseEnsureEdit() {
   mesh.add(selEdit);
 }
 const boxState = { on: false, shape: "box", c: [0, 0, 0], s: [1, 1, 1], yaw: 0, pitch: 0, roll: 0 }; // the cube being placed (world coordinates, size in metres, turned: yaw about up, then pitch, then roll, in degrees)
+// Pen (Merge): points clicked on the scene while tracing, then a flat outline on one plane that gets extended along its normal into a 3D shape
+const penState = { drawing: [], closed: false, pts: [], n: [0, 1, 0], front: 0.25, back: 0.25 }; // front: metres toward the camera side of the outline, back: metres behind it
+let penTick = () => {}, penRefresh = () => {}, penClear = () => {}, penClose = () => {}, penUndoPoint = () => {};
+const PEN_HELP = "Click around the part you want. The first dot is white: click it (or press Enter) to close the outline. Backspace removes the last point, Esc starts over. Then drag the blue and red dots to extend the shape in front of and behind the outline, and drag the corner dots to adjust it.";
+function prismBasis(n) { // two directions lying in the outline's plane
+  const e1 = (Math.abs(n.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)).cross(n).normalize();
+  return [e1, n.clone().cross(e1)];
+}
+function prismTester(e) { // -> same shape as shapeTester: bounding box plus a test for "inside the outline, between back and front"
+  const n = new THREE.Vector3().fromArray(e.n), o = new THREE.Vector3().fromArray(e.pts[0]), [e1, e2] = prismBasis(n), v = new THREE.Vector3();
+  const poly = e.pts.map((p) => { v.fromArray(p).sub(o); return [v.dot(e1), v.dot(e2)]; });
+  const bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (const p of e.pts) for (const k of [e.front, -e.back]) for (let i = 0; i < 3; i++) { const c = p[i] + n.getComponent(i) * k; bb[i] = Math.min(bb[i], c); bb[i + 3] = Math.max(bb[i + 3], c); }
+  return { box: bb, test(x, y, z) {
+    const dx = x - o.x, dy = y - o.y, dz = z - o.z, d = dx * n.x + dy * n.y + dz * n.z;
+    if (d < -e.back || d > e.front) return false;
+    const px = dx * e1.x + dy * e1.y + dz * e1.z, py = dx * e2.x + dy * e2.y + dz * e2.z;
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if (a[1] > py !== b[1] > py && px < ((b[0] - a[0]) * (py - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+    }
+    return inside;
+  } };
+}
+const penShape = () => ({ t: "prism", pts: penState.pts, n: penState.n, front: penState.front, back: penState.back });
+const penReady = () => tool === "pen" && penState.closed;
 const _beul = new THREE.Euler();
 const boxQuatOf = (e) => new THREE.Quaternion().setFromEuler(_beul.set(((e.pitch || 0) * Math.PI) / 180, ((e.yaw || 0) * Math.PI) / 180, ((e.roll || 0) * Math.PI) / 180, "YXZ")); // the shape's turn as a rotation
 let tool = "brush", boxNode = null, boxMode = "move"; // boxMode: what the handles do, "move" or "size"
@@ -2876,6 +2904,7 @@ function splatWorldPositions() {
   return (_wpos = out);
 }
 function shapeTester(e) { // -> (x,y,z) => inside this shape?, plus its world bounding box
+  if (e.t === "prism") return prismTester(e);
   if (e.t === "box" || e.t === "sphere") {
     const q = boxQuatOf(e).invert(), v = new THREE.Vector3();
     const h = [e.s[0] / 2, e.s[1] / 2, e.s[2] / 2], round = e.t === "sphere", R = Math.hypot(h[0], h[1], h[2]);
@@ -2893,6 +2922,7 @@ function shapeTester(e) { // -> (x,y,z) => inside this shape?, plus its world bo
 function countSelected() {
   const el = $("eraseCount"), shapes = [...selList];
   if (boxState.on) shapes.push({ t: boxState.shape === "sphere" ? "sphere" : "box", c: boxState.c, s: boxState.s, yaw: boxState.yaw, pitch: boxState.pitch, roll: boxState.roll });
+  if (penReady()) shapes.push(penShape());
   if (!shapes.length) { el.textContent = "0 points selected"; return; }
   const P = splatWorldPositions(), sel = shapes.map(shapeTester), gone = eraseList.map(shapeTester), N = P.length / 3;
   let n = 0;
@@ -2909,11 +2939,11 @@ function countSelected() {
 }
 function updateCount() {
   const n = selList.length;
-  $("eraseCount").textContent = n || boxState.on ? "Counting…" : "0 points selected";
+  $("eraseCount").textContent = n || boxState.on || penReady() ? "Counting…" : "0 points selected";
   clearTimeout(_cntTimer); _cntTimer = setTimeout(countSelected, 140); // wait until you stop dragging
   $("eraseClear").title = eraseList.length ? "Put every deleted spot back (" + eraseList.length + " deleted area" + (eraseList.length === 1 ? "" : "s") + " so far)" : "Put every deleted spot back";
   $("eraseDelete").disabled = !n && !boxState.on;
-  $("mergeCopy").disabled = !boxState.on;
+  $("mergeCopy").disabled = !boxState.on && !penReady();
 }
 function drawBox() { // the cube's yellow preview: only this one node is replaced, so dragging it stays quick
   eraseEnsureEdit();
@@ -3207,17 +3237,19 @@ function setTool(t) {
   if (shape) boxState.shape = shape;
   if (changed && shape === "sphere") { const a = (boxState.s[0] + boxState.s[1] + boxState.s[2]) / 3; boxState.s = [a, a, a].map((v) => +v.toFixed(3)); } // cube -> sphere: one size, the average
   tool = shape ? "box" : t;
+  if (tool === "pen" && boxState.on) { boxState.on = false; drawBox(); } // the pen has its own shape
   document.body.classList.toggle("boxtool", tool === "box");
   for (const b of document.querySelectorAll("#eraseTool button")) b.classList.toggle("on", b.dataset.t === cur);
   $("secBrush").hidden = tool !== "brush";
   $("secBox").hidden = tool !== "box";
+  $("secPen").hidden = tool !== "pen";
   const round = boxState.shape === "sphere";
   const lab = $("secBox").querySelector(".eLab"); if (lab) lab.textContent = round ? "Sphere" : "Box";
   const wl = $("boxW").closest("label"); if (wl) wl.firstChild.textContent = round ? "Size " : "W ";
   for (const id of ["boxH", "boxD"]) { const l = $(id).closest("label"); if (l) l.hidden = round; }
   const yl = $("boxYaw").closest("label"); if (yl) yl.hidden = round;
   $("boxFace").hidden = round;
-  $("eraseHelp").textContent = merging ? MERGE_HELP : HELP[cur];
+  $("eraseHelp").textContent = tool === "pen" ? PEN_HELP : merging ? MERGE_HELP : HELP[cur];
   if (tool === "box") setBoxMode(boxMode);
   if (tool === "box" && !boxState.on) boxCreate();
   else { boxApply(); boxInputs(); if (changed && boxState.on) drawBox(); }
@@ -3242,12 +3274,12 @@ function setErase(on, kind) {
   if (!on && wasOn && editBeforeErase) { editBeforeErase = false; if (!preview) setEditing(true); } // back to editing, so Erase and Auto-pace stay put
   if (on) { $("eraseMsg").textContent = ""; $("eraseHelp").textContent = HELP[tool === "box" ? boxState.shape : tool]; }
   $("erasePanel").querySelector(".eHead b").textContent = merging ? "Merge section" : "Select and delete";
-  if (merging) { if (tool !== "box" && tool !== "sphere") setTool("box"); $("eraseHelp").textContent = MERGE_HELP; }
+  if (merging) { if (tool !== "box" && tool !== "pen") setTool("box"); $("eraseHelp").textContent = tool === "pen" ? PEN_HELP : MERGE_HELP; }
   boxApply();
   if (!on) {
     if (selList.length) { selList.length = 0; drawSel(); hudFlash("Selection cleared (nothing was deleted)"); }
     eraseRings = eraseDots = false; applyView();
-    boxState.on = false; drawBox(); setTool("brush");
+    boxState.on = false; drawBox(); setTool("brush"); penClear();
     $("brushCur").classList.remove("show");
   }
 }
@@ -3632,8 +3664,138 @@ if (AUTHOR) {
     boxState.c = hit.point.toArray().map((v) => +v.toFixed(3));
     boxApply(); drawBox();
   });
+
+  /* ---- Pen (Merge): trace an outline by clicking points on the scene, close it, then drag it out in front of and behind its plane ---- */
+  let penObj = null, penDrag = null, penDown = null;
+  const PEN_AMBER = 0xffc35c, PEN_FRONT = 0x4d8dff, PEN_BACK = 0xff4d4d;
+  function penEnsure() {
+    if (penObj) return;
+    penObj = new THREE.Group();
+    const lm = () => new THREE.LineBasicMaterial({ color: PEN_AMBER, depthTest: false, transparent: true });
+    const U = penObj.userData = { dots: [], hg: new THREE.SphereGeometry(1, 12, 8) };
+    U.line = new THREE.Line(new THREE.BufferGeometry(), lm()); U.edges = new THREE.LineSegments(new THREE.BufferGeometry(), lm());
+    U.guide = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.5 }));
+    U.fill = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: PEN_AMBER, transparent: true, opacity: 0.09, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+    U.hf = new THREE.Mesh(U.hg, new THREE.MeshBasicMaterial({ color: PEN_FRONT, depthTest: false })); U.hb = new THREE.Mesh(U.hg, new THREE.MeshBasicMaterial({ color: PEN_BACK, depthTest: false }));
+    U.fill.renderOrder = 997; U.line.renderOrder = U.edges.renderOrder = U.guide.renderOrder = 998; U.hf.renderOrder = U.hb.renderOrder = 1000;
+    penObj.add(U.line, U.edges, U.guide, U.fill, U.hf, U.hb);
+    overlay.add(penObj);
+  }
+  const penV = (a) => new THREE.Vector3().fromArray(a);
+  const penCentroid = () => { const c = new THREE.Vector3(); for (const p of penState.pts) c.add(penV(p)); return c.multiplyScalar(1 / Math.max(1, penState.pts.length)); };
+  const setGeo = (obj, positions, index) => { obj.geometry.dispose(); const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3)); if (index) g.setIndex(index); obj.geometry = g; };
+  penRefresh = function () {
+    penEnsure();
+    const U = penObj.userData, pts = penState.closed ? penState.pts : penState.drawing;
+    while (U.dots.length < pts.length) { const d = new THREE.Mesh(U.hg, new THREE.MeshBasicMaterial({ color: PEN_AMBER, depthTest: false })); d.renderOrder = 1000; penObj.add(d); U.dots.push(d); }
+    U.dots.forEach((d, i) => { d.visible = i < pts.length; if (i < pts.length) { d.position.fromArray(pts[i]); d.material.color.setHex(i === 0 && !penState.closed ? 0xffffff : PEN_AMBER); } });
+    // the open outline while tracing
+    U.line.visible = !penState.closed && pts.length > 1;
+    if (U.line.visible) setGeo(U.line, pts.flat());
+    U.edges.visible = U.fill.visible = U.guide.visible = U.hf.visible = U.hb.visible = penState.closed;
+    if (penState.closed) {
+      const n = penV(penState.n), f = penState.front, b = penState.back, seg = [], P = pts.map(penV);
+      for (let i = 0; i < P.length; i++) {
+        const a = P[i], c = P[(i + 1) % P.length];
+        for (const k of [f, -b, 0]) seg.push(a.x + n.x * k, a.y + n.y * k, a.z + n.z * k, c.x + n.x * k, c.y + n.y * k, c.z + n.z * k);
+        seg.push(a.x + n.x * f, a.y + n.y * f, a.z + n.z * f, a.x - n.x * b, a.y - n.y * b, a.z - n.z * b);
+      }
+      setGeo(U.edges, seg);
+      // translucent caps on the front and back faces
+      const [e1, e2] = prismBasis(n), o = P[0], c2 = P.map((p) => new THREE.Vector2(p.clone().sub(o).dot(e1), p.clone().sub(o).dot(e2)));
+      let tri = []; try { tri = THREE.ShapeUtils.triangulateShape(c2, []); } catch (e) {}
+      const pos = [], idx = []; for (const k of [f, -b]) { const base = pos.length / 3; for (const p of P) pos.push(p.x + n.x * k, p.y + n.y * k, p.z + n.z * k); for (const t of tri) idx.push(base + t[0], base + t[1], base + t[2]); }
+      setGeo(U.fill, pos, idx);
+      const cen = penCentroid();
+      U.hf.position.copy(cen).addScaledVector(n, f); U.hb.position.copy(cen).addScaledVector(n, -b);
+      setGeo(U.guide, [U.hb.position.x, U.hb.position.y, U.hb.position.z, U.hf.position.x, U.hf.position.y, U.hf.position.z]);
+    }
+    updateCount();
+  };
+  penTick = function () { // dots keep one size on screen; the shape only shows in Merge with the Pen
+    if (!penObj) return;
+    penObj.visible = eraseOn && merging && tool === "pen";
+    if (!penObj.visible) return;
+    const U = penObj.userData;
+    for (const d of [...U.dots, U.hf, U.hb]) if (d.visible) d.scale.setScalar(Math.max(0.01, camera.position.distanceTo(d.position) * (d === U.hf || d === U.hb ? 0.016 : 0.011)));
+  };
+  penClear = function () { penState.drawing = []; penState.pts = []; penState.closed = false; if (penObj) penRefresh(); $("penFront").value = penState.front.toFixed(2); $("penBack").value = penState.back.toFixed(2); updateCount(); };
+  penClose = function () {
+    const D = penState.drawing;
+    if (D.length < 3) return hudFlash("Click at least 3 points around the section first");
+    const c = new THREE.Vector3(); for (const p of D) c.add(penV(p)); c.multiplyScalar(1 / D.length);
+    const n = new THREE.Vector3(); // Newell's method: the plane the traced points lie closest to
+    for (let i = 0; i < D.length; i++) { const a = D[i], b = D[(i + 1) % D.length]; n.x += (a[1] - b[1]) * (a[2] + b[2]); n.y += (a[2] - b[2]) * (a[0] + b[0]); n.z += (a[0] - b[0]) * (a[1] + b[1]); }
+    if (n.lengthSq() < 1e-9) n.copy(camera.getWorldDirection(new THREE.Vector3())).negate();
+    n.normalize();
+    if (n.dot(camera.position.clone().sub(c)) < 0) n.negate(); // the front is the side you are on
+    penState.pts = D.map((p) => { const v = penV(p), k = v.clone().sub(c).dot(n); return v.addScaledVector(n, -k).toArray().map((x) => +x.toFixed(4)); });
+    penState.n = n.toArray().map((x) => +x.toFixed(5));
+    penState.closed = true; penState.drawing = [];
+    penRefresh();
+    hudFlash("Outline closed. Drag the blue and red dots to extend it");
+  };
+  penUndoPoint = function () { if (penState.closed) return penClear(); penState.drawing.pop(); penRefresh(); };
+  const penScreen = (p, out) => toScreen(penV(p), out);
+  function penPick(x, y) { // -> { kind: "v", i } for a corner, { kind: "f" | "b" } for a depth dot, or null
+    if (!penObj || !penObj.visible || !penState.closed) return null;
+    const U = penObj.userData; let best = null, bd = 1e9;
+    for (const [k, m] of [["f", U.hf], ["b", U.hb]]) { const p = toScreen(m.position.clone(), _sp); if (p) { const d = Math.hypot(p.x - x, p.y - y); if (d <= 18 && d < bd) { bd = d; best = { kind: k }; } } }
+    penState.pts.forEach((q, i) => { const p = penScreen(q, _sp); if (p) { const d = Math.hypot(p.x - x, p.y - y) + 3; if (d <= 16 && d < bd) { bd = d; best = { kind: "v", i }; } } });
+    return best;
+  }
+  const penOn = () => eraseOn && !preview && merging && tool === "pen";
+  window.addEventListener("pointermove", (e) => { if (penOn() && !penDrag && !penDown && e.target === canvas) canvas.style.cursor = penPick(e.clientX, e.clientY) ? "grab" : "crosshair"; });
+  window.addEventListener("pointerdown", (e) => {
+    if (!penOn() || e.target !== canvas || e.button !== 0) return;
+    penDown = [e.clientX, e.clientY];
+    const h = penPick(e.clientX, e.clientY);
+    if (!h) return;
+    e.stopImmediatePropagation(); e.preventDefault(); // the camera must not turn while you drag
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+    penDown = null;
+    const n = penV(penState.n), cen = penCentroid();
+    penDrag = { h, n, cen, f0: penState.front, b0: penState.back };
+    if (h.kind === "v") penDrag.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, penV(penState.pts[h.i]));
+    else { penDrag.u = h.kind === "f" ? n : n.clone().negate(); penDrag.t0 = axisT(rayAt(e.clientX, e.clientY).ray, cen.toArray(), penDrag.u) ?? 0; }
+  }, true);
+  window.addEventListener("pointermove", (e) => {
+    if (!penDrag) return;
+    const ray = rayAt(e.clientX, e.clientY).ray, d = penDrag;
+    if (d.h.kind === "v") { const p = ray.intersectPlane(d.plane, _p); if (!p) return; penState.pts[d.h.i] = p.toArray().map((x) => +x.toFixed(4)); }
+    else {
+      const t = axisT(ray, d.cen.toArray(), d.u); if (t === null) return;
+      const v = Math.min(60, Math.max(0.02, (d.h.kind === "f" ? d.f0 : d.b0) + (t - d.t0)));
+      penState[d.h.kind === "f" ? "front" : "back"] = +v.toFixed(3);
+      $("penFront").value = penState.front.toFixed(2); $("penBack").value = penState.back.toFixed(2);
+    }
+    penRefresh();
+  });
+  window.addEventListener("pointerup", (e) => {
+    if (penDrag) { penDrag = null; return; }
+    if (!penOn() || !penDown || e.target !== canvas) { penDown = null; return; }
+    const moved = Math.hypot(e.clientX - penDown[0], e.clientY - penDown[1]) > 5;
+    penDown = null;
+    if (moved || penState.closed) return; // a drag looks around; once closed, only the dots do anything
+    const D = penState.drawing;
+    if (D.length >= 3) { const p0 = penScreen(D[0], _sp); if (p0 && Math.hypot(p0.x - e.clientX, p0.y - e.clientY) <= 16) return penClose(); } // clicking the first dot closes it
+    const ray = rayAt(e.clientX, e.clientY), hit = ray.intersectObject(mesh, false)[0];
+    if (!hit) return hudFlash("Click on the scene to drop a point");
+    D.push(hit.point.toArray().map((x) => +x.toFixed(4)));
+    penRefresh();
+  });
+  $("penFront").addEventListener("input", (e) => { const v = Number(e.target.value); if (v >= 0.02 && v <= 60) { penState.front = v; penRefresh(); } });
+  $("penBack").addEventListener("input", (e) => { const v = Number(e.target.value); if (v >= 0.02 && v <= 60) { penState.back = v; penRefresh(); } });
+  $("penCloseBtn").addEventListener("click", () => penClose());
+  $("penClearBtn").addEventListener("click", () => penClear());
   // keys while the eraser is open (called from the main key handler)
   window.eraseKey = (e, k) => {
+    if (merging && tool === "pen") { // the Pen has its own keys
+      if (k === "backspace") { penUndoPoint(); return true; }
+      if (k === "enter") { if (!penState.closed) penClose(); return true; }
+      if (k === "escape") { penClear(); return true; }
+    }
+    if (merging && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && k === "p") { setTool("pen"); return true; }
     if (k === "delete" || k === "backspace") { deleteSelection(); return true; }
     if (k === "escape") { selectNone(); return true; }
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return false;
