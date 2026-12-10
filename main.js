@@ -2282,8 +2282,8 @@ window.addEventListener("keydown", (e) => {
     if (curve) return setMode("tour");
     return;
   }
-  // editor: flying keys during a preview take over the camera from where it is
-  if (AUTHOR && !preview && mode === "tour" && ["w", "a", "s", "d", "q", "e"].includes(k) && !e.ctrlKey && !e.metaKey && !e.altKey) setMode("free");
+  // WASD (and Q / E) while on the tour hands the camera over to free roam, right where the tour is
+  if (mode === "tour" && ["w", "a", "s", "d", "q", "e"].includes(k) && !e.ctrlKey && !e.metaKey && !e.altKey) setMode("free");
   if (mode === "free") {
     if (["w", "a", "s", "d", "q", "e", "shift"].includes(k)) keys.add(k);
   }
