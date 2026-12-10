@@ -2831,7 +2831,7 @@ const eraseList = []; // deleted spots { p:[x,y,z] (world), r }
 const selList = [];   // the current selection, not deleted yet { p, r }
 if (AUTHOR) {
   const ej = await fetchJSON("/__erase-file?splat=" + encodeURIComponent(splatName()), null); // the marks for THIS splat only
-  if (ej && Array.isArray(ej.spheres)) for (const e of ej.spheres) eraseList.push(e.t === "box" || e.t === "sphere" ? { t: e.t, c: e.c.slice(), s: e.s.slice(), yaw: e.yaw || 0 } : { p: e.p.slice(), r: e.r });
+  if (ej && Array.isArray(ej.spheres)) for (const e of ej.spheres) eraseList.push(e.t === "box" || e.t === "sphere" ? { t: e.t, c: e.c.slice(), s: e.s.slice(), yaw: e.yaw || 0, ...(e.pitch || e.roll ? { pitch: e.pitch || 0, roll: e.roll || 0 } : {}) } : { p: e.p.slice(), r: e.r });
 }
 let savedJson = JSON.stringify(eraseList); // what erase.json holds right now; anything different is an unsaved draft
 const eraseDirty = () => JSON.stringify(eraseList) !== savedJson;
@@ -2845,7 +2845,7 @@ function boxSdf(e, color, opacity) { // a cube, or a sphere (an ellipsoid if you
   const sdf = new SplatEditSdf({ type: round ? SplatEditSdfType.ELLIPSOID : SplatEditSdfType.BOX, color, opacity, radius: 0 });
   sdf.scale.set(e.s[0] / 2, e.s[1] / 2, e.s[2] / 2);
   sdf.position.copy(mesh.worldToLocal(new THREE.Vector3().fromArray(e.c)));
-  sdf.quaternion.copy(mesh.quaternion).invert().multiply(new THREE.Quaternion().setFromAxisAngle(WORLD_UP, (e.yaw * Math.PI) / 180));
+  sdf.quaternion.copy(mesh.quaternion).invert().multiply(boxQuatOf(e));
   return sdf;
 }
 function ballSdf(e, color, opacity) {
@@ -2861,7 +2861,9 @@ function eraseEnsureEdit() {
   selEdit = new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.SET_RGB, softEdge: 0, sdfSmooth: 0 }); // after the deleted spots, so deleted splats stay hidden
   mesh.add(selEdit);
 }
-const boxState = { on: false, shape: "box", c: [0, 0, 0], s: [1, 1, 1], yaw: 0 }; // the cube being placed (world coordinates, size in metres, turned about the up axis)
+const boxState = { on: false, shape: "box", c: [0, 0, 0], s: [1, 1, 1], yaw: 0, pitch: 0, roll: 0 }; // the cube being placed (world coordinates, size in metres, turned: yaw about up, then pitch, then roll, in degrees)
+const _beul = new THREE.Euler();
+const boxQuatOf = (e) => new THREE.Quaternion().setFromEuler(_beul.set(((e.pitch || 0) * Math.PI) / 180, ((e.yaw || 0) * Math.PI) / 180, ((e.roll || 0) * Math.PI) / 180, "YXZ")); // the shape's turn as a rotation
 let tool = "brush", boxNode = null, boxMode = "move"; // boxMode: what the handles do, "move" or "size"
 // How many splats ("points") sit inside the current selection. World positions are read once, then each count only looks at
 // splats inside the selection's bounding box, and skips ones already inside a deleted area.
@@ -2875,7 +2877,7 @@ function splatWorldPositions() {
 }
 function shapeTester(e) { // -> (x,y,z) => inside this shape?, plus its world bounding box
   if (e.t === "box" || e.t === "sphere") {
-    const q = new THREE.Quaternion().setFromAxisAngle(WORLD_UP, (e.yaw * Math.PI) / 180).invert(), v = new THREE.Vector3();
+    const q = boxQuatOf(e).invert(), v = new THREE.Vector3();
     const h = [e.s[0] / 2, e.s[1] / 2, e.s[2] / 2], round = e.t === "sphere", R = Math.hypot(h[0], h[1], h[2]);
     return { box: [e.c[0] - R, e.c[1] - R, e.c[2] - R, e.c[0] + R, e.c[1] + R, e.c[2] + R], test(x, y, z) {
       v.set(x - e.c[0], y - e.c[1], z - e.c[2]).applyQuaternion(q);
@@ -2890,7 +2892,7 @@ function shapeTester(e) { // -> (x,y,z) => inside this shape?, plus its world bo
 }
 function countSelected() {
   const el = $("eraseCount"), shapes = [...selList];
-  if (boxState.on) shapes.push({ t: boxState.shape === "sphere" ? "sphere" : "box", c: boxState.c, s: boxState.s, yaw: boxState.yaw });
+  if (boxState.on) shapes.push({ t: boxState.shape === "sphere" ? "sphere" : "box", c: boxState.c, s: boxState.s, yaw: boxState.yaw, pitch: boxState.pitch, roll: boxState.roll });
   if (!shapes.length) { el.textContent = "0 points selected"; return; }
   const P = splatWorldPositions(), sel = shapes.map(shapeTester), gone = eraseList.map(shapeTester), N = P.length / 3;
   let n = 0;
@@ -2948,14 +2950,14 @@ window.addEventListener("beforeunload", (e) => { if (AUTHOR && eraseDirty()) { e
 const eraseRay = new THREE.Raycaster();
 // undo / redo: snapshots of the selection and the deleted list (Ctrl+Z / Ctrl+Y while the eraser is open)
 const eUndo = [], eRedo = [];
-const eraseSnap = () => ({ sel: selList.map((x) => ({ ...x })), del: eraseList.map((x) => ({ ...x })), box: boxState.on ? { shape: boxState.shape, c: boxState.c.slice(), s: boxState.s.slice(), yaw: boxState.yaw } : null });
+const eraseSnap = () => ({ sel: selList.map((x) => ({ ...x })), del: eraseList.map((x) => ({ ...x })), box: boxState.on ? { shape: boxState.shape, c: boxState.c.slice(), s: boxState.s.slice(), yaw: boxState.yaw, pitch: boxState.pitch, roll: boxState.roll } : null });
 function pushUndo() { eUndo.push(eraseSnap()); if (eUndo.length > 100) eUndo.shift(); eRedo.length = 0; }
 function restoreSnap(s) {
   const delChanged = JSON.stringify(s.del) !== JSON.stringify(eraseList);
   selList.length = 0; selList.push(...s.sel);
   eraseList.length = 0; eraseList.push(...s.del);
   boxState.on = !!s.box;
-  if (s.box) Object.assign(boxState, { shape: s.box.shape || "box", c: s.box.c.slice(), s: s.box.s.slice(), yaw: s.box.yaw });
+  if (s.box) Object.assign(boxState, { shape: s.box.shape || "box", c: s.box.c.slice(), s: s.box.s.slice(), yaw: s.box.yaw, pitch: s.box.pitch || 0, roll: s.box.roll || 0 });
   boxApply(); boxInputs();
   drawSel();
   if (delChanged) drawErase();
@@ -2972,7 +2974,7 @@ function deleteSelection() {
   pushUndo();
   const n = selList.length, hadBox = boxState.on;
   eraseList.push(...selList);
-  if (hadBox) eraseList.push({ t: boxState.shape === "sphere" ? "sphere" : "box", c: boxState.c.slice(), s: boxState.s.slice(), yaw: boxState.yaw });
+  if (hadBox) eraseList.push({ t: boxState.shape === "sphere" ? "sphere" : "box", c: boxState.c.slice(), s: boxState.s.slice(), yaw: boxState.yaw, ...(boxState.pitch || boxState.roll ? { pitch: boxState.pitch, roll: boxState.roll } : {}) });
   selList.length = 0;
   boxState.on = false;
   boxApply();
@@ -3091,21 +3093,27 @@ function boxEnsureObj() {
     grp.rotation.set(ax === 2 ? Math.PI / 2 : 0, 0, ax === 0 ? -Math.PI / 2 : 0); // +Y of the arrow points along the cube's axis
     boxObj.add(grp); boxObj.userData.arrows.push(grp);
   }
-  // turn ring (green, like the up arrow: it turns the cube around the vertical axis). A white nub on it shows which way the cube faces.
-  const rg = new THREE.Group(), gm = new THREE.MeshBasicMaterial({ color: 0x4dd96b, depthTest: false });
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.01, 8, 72), gm);
-  const pick = new THREE.Mesh(new THREE.TorusGeometry(1, 0.05, 6, 48), new THREE.MeshBasicMaterial({ visible: false })); // fatter invisible copy so the ring is easy to grab
-  const nub = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }));
-  for (const mm of [ring, pick, nub]) { mm.rotation.x = mm === nub ? 0 : Math.PI / 2; mm.renderOrder = 1000; mm.userData.h = 10; rg.add(mm); boxObj.userData.arrowMeshes.push(mm); }
-  boxObj.userData.ring = { rg, ring, pick, nub, key: "" };
-  boxObj.add(rg);
+  // turn rings, one per axis of the cube: green turns it about its own up axis (like the up arrow), red tilts it forward / back (about X), blue leans it sideways (about Z).
+  // A white nub on the green ring shows which way the cube faces.
+  boxObj.userData.rings = [];
+  for (const dfn of [{ h: 10, color: 0x4dd96b, axis: "y" }, { h: 11, color: 0xff4d4d, axis: "x" }, { h: 12, color: 0x4d8dff, axis: "z" }]) {
+    const rg = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.01, 8, 72), new THREE.MeshBasicMaterial({ color: dfn.color, depthTest: false }));
+    const pick = new THREE.Mesh(new THREE.TorusGeometry(1, 0.05, 6, 48), new THREE.MeshBasicMaterial({ visible: false })); // fatter invisible copy so the ring is easy to grab
+    const nub = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }));
+    for (const mm of [ring, pick]) { if (dfn.axis === "y") mm.rotation.x = Math.PI / 2; else if (dfn.axis === "x") mm.rotation.y = Math.PI / 2; mm.renderOrder = 1000; mm.userData.h = dfn.h; rg.add(mm); boxObj.userData.arrowMeshes.push(mm); }
+    nub.renderOrder = 1000; nub.userData.h = dfn.h;
+    if (dfn.axis === "y") { rg.add(nub); boxObj.userData.arrowMeshes.push(nub); }
+    boxObj.userData.rings.push({ rg, ring, pick, nub, key: "", axis: dfn.axis, h: dfn.h });
+    boxObj.add(rg);
+  }
   overlay.add(boxObj);
 }
 function boxApply() { // push boxState into the drawn cube
   boxEnsureObj();
   boxObj.visible = boxState.on && eraseOn;
   boxObj.position.fromArray(boxState.c);
-  boxObj.rotation.set(0, (boxState.yaw * Math.PI) / 180, 0);
+  boxObj.quaternion.copy(boxQuatOf(boxState));
   const s = boxState.s;
   if (boxState.shape === "sphere" && (s[0] !== s[1] || s[1] !== s[2])) s[1] = s[2] = s[0]; // a sphere is one size (the edits below already keep it so)
   const round = boxState.shape === "sphere";
@@ -3118,7 +3126,8 @@ function boxApply() { // push boxState into the drawn cube
   const hs = boxObj.userData.handles;
   for (let i = 0; i < 6; i++) hs[i].position.set((BOX_AXES[i][0] * s[0]) / 2, (BOX_AXES[i][1] * s[1]) / 2, (BOX_AXES[i][2] * s[2]) / 2);
   hs[6].position.set(0, 0, 0);
-  boxObj.userData.ring.rg.position.set(0, -s[1] / 2, 0); // the turn ring lies around the cube's base
+  boxObj.userData.rings[0].rg.position.set(0, -s[1] / 2, 0); // the green turn ring lies around the cube's base; the red and blue tilt rings go round its middle
+  boxObj.userData.rings[1].rg.position.set(0, 0, 0); boxObj.userData.rings[2].rg.position.set(0, 0, 0);
   boxObj.userData.arrows.forEach((g, ax) => g.position.set(ax === 0 ? s[0] / 2 : 0, ax === 1 ? s[1] / 2 : 0, ax === 2 ? s[2] / 2 : 0));
 }
 function boxTick() { // handles keep the same size on screen, near or far
@@ -3128,11 +3137,12 @@ function boxTick() { // handles keep the same size on screen, near or far
     h.visible = on && (h.userData.h === 6 ? boxMode === "move" : boxMode === "size"); // size: yellow dots on the faces; move: white middle dot and the arrows
     h.scale.setScalar(Math.max(0.01, camera.position.distanceTo(h.getWorldPosition(_bv)) * (h.userData.h === 6 ? 0.018 : 0.013)));
   }
-  const R = boxObj.userData.ring;
-  R.rg.visible = on && boxMode === "move" && boxState.shape !== "sphere"; // a ball has nothing to turn
-  if (R.rg.visible) {
+  for (const R of boxObj.userData.rings) {
+    R.rg.visible = on && boxMode === "move" && boxState.shape !== "sphere"; // a ball has nothing to turn
+    if (!R.rg.visible) continue;
     const d = camera.position.distanceTo(R.rg.getWorldPosition(_bv)), s = boxState.s;
-    const r = Math.round(((Math.hypot(s[0], s[2]) / 2) * 1.12 + 0.12) * 50) / 50;
+    const pr = R.axis === "y" ? Math.hypot(s[0], s[2]) : R.axis === "x" ? Math.hypot(s[1], s[2]) : Math.hypot(s[0], s[1]);
+    const r = Math.round(((pr / 2) * 1.12 + 0.12 + (R.axis === "y" ? 0 : 0.06)) * 50) / 50;
     const tube = Math.max(0.004, Math.pow(1.15, Math.round(Math.log(d * 0.0045) / Math.log(1.15))));
     const key = r + "|" + tube.toFixed(4);
     if (key !== R.key) {
@@ -3154,6 +3164,8 @@ function boxInputs() { // sync the size boxes in the panel
   $("boxW").value = boxState.s[0].toFixed(2); $("boxH").value = boxState.s[1].toFixed(2); $("boxD").value = boxState.s[2].toFixed(2);
   $("boxX").value = boxState.c[0].toFixed(2); $("boxY").value = boxState.c[1].toFixed(2); $("boxZ").value = boxState.c[2].toFixed(2);
   $("boxYaw").value = Math.round(boxState.yaw); $("boxYawV").textContent = Math.round(boxState.yaw) + "°";
+  $("boxPitch").value = Math.round(boxState.pitch || 0); $("boxPitchV").textContent = Math.round(boxState.pitch || 0) + "°";
+  $("boxRoll").value = Math.round(boxState.roll || 0); $("boxRollV").textContent = Math.round(boxState.roll || 0) + "°";
 }
 function viewYaw() { // the turn that makes the cube face the camera
   const d = camera.getWorldDirection(new THREE.Vector3());
@@ -3167,6 +3179,7 @@ function boxCreate() { // a 1 m cube a few metres in front of the camera, facing
   boxState.c = p.toArray().map((v) => +v.toFixed(3));
   boxState.s = [1, 1, 1];
   boxState.yaw = viewYaw(); // squared up to where you are looking, so it looks straight on
+  boxState.pitch = boxState.roll = 0;
   boxApply(); boxInputs(); drawBox();
 }
 const HELP = {
@@ -3179,7 +3192,7 @@ function setBoxMode(m) {
   for (const b of document.querySelectorAll("#boxMode button")) b.classList.toggle("on", b.dataset.m === m);
   // the instructions live in tooltips (hover Move, Resize, or the (i) next to them)
   const sph = boxState.shape === "sphere", what = sph ? "sphere" : "cube";
-  const moveTip = "Drag an arrow to move the " + what + " along that direction (red = X, green = up, blue = Z), or the white dot to move it any way. Shift with the white dot = up and down only." + (sph ? "" : " Drag the green ring to turn it (Shift = steps of 15°).");
+  const moveTip = "Drag an arrow to move the " + what + " along that direction (red = X, green = up, blue = Z), or the white dot to move it any way. Shift with the white dot = up and down only." + (sph ? "" : " Drag the green ring to turn it, the red ring to tilt it forward or back, the blue ring to lean it sideways (Shift = steps of 15°).");
   const sizeTip = "Drag a yellow dot to " + (sph ? "make the sphere bigger or smaller" : "stretch that face of the cube") + "." + (sph ? " The side you grab follows the pointer." : " The opposite face stays put.");
   const mb = document.querySelectorAll("#boxMode button"); mb[0].title = moveTip + " (1)"; mb[1].title = sizeTip + " (2)";
   $("boxInfo").title = m === "move" ? moveTip : sizeTip;
@@ -3240,7 +3253,7 @@ if (AUTHOR) {
   $("eraseBtn").hidden = false; $("mergeBtn").hidden = false;
   $("eraseBtn").addEventListener("click", () => setErase(merging ? true : !eraseOn, "erase"));
   $("mergeBtn").addEventListener("click", () => setErase(eraseOn && merging ? false : true, "merge"));
-  const loadList = (arr) => { eraseList.length = 0; for (const e of arr) eraseList.push(e.t === "box" || e.t === "sphere" ? { t: e.t, c: e.c.slice(), s: e.s.slice(), yaw: e.yaw || 0 } : { p: e.p.slice(), r: e.r }); };
+  const loadList = (arr) => { eraseList.length = 0; for (const e of arr) eraseList.push(e.t === "box" || e.t === "sphere" ? { t: e.t, c: e.c.slice(), s: e.s.slice(), yaw: e.yaw || 0, ...(e.pitch || e.roll ? { pitch: e.pitch || 0, roll: e.roll || 0 } : {}) } : { p: e.p.slice(), r: e.r }); };
   // earlier saves: the server keeps a copy of erase.json before each save; picking one loads it as a draft you can Save or Discard
   loadBackups = async function () {
     const sel = $("eraseBackups");
@@ -3290,8 +3303,8 @@ if (AUTHOR) {
   // Merge: size and place the box over the section you want, then copy exactly where it is (world + splat-file coordinates) and how many points are inside
   $("mergeCopy").addEventListener("click", async () => {
     if (!boxState.on) return hudFlash("Place the box over the section first");
-    const sh = boxState.shape === "sphere" ? "sphere" : "box", c = boxState.c, s = boxState.s, yaw = boxState.yaw;
-    const sel = shapeTester({ t: sh, c, s, yaw }), gone = eraseList.map(shapeTester), P = splatWorldPositions(), N = P.length / 3;
+    const sh = boxState.shape === "sphere" ? "sphere" : "box", c = boxState.c, s = boxState.s, yaw = boxState.yaw, pitch = boxState.pitch || 0, roll = boxState.roll || 0;
+    const sel = shapeTester({ t: sh, c, s, yaw, pitch, roll }), gone = eraseList.map(shapeTester), P = splatWorldPositions(), N = P.length / 3;
     let n = 0;
     const inb = (b, x, y, z) => x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5];
     for (let i = 0; i < N; i++) {
@@ -3302,14 +3315,15 @@ if (AUTHOR) {
       if (!dead) n++;
     }
     mesh.updateMatrixWorld(true);
+    const bq = boxQuatOf({ yaw, pitch, roll }), bAxes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((a) => new THREE.Vector3(...a).applyQuaternion(bq).toArray());
     const lc = mesh.worldToLocal(new THREE.Vector3().fromArray(c));
     const r4 = (v) => +v.toFixed(4);
     const out = {
       what: "Merge section: the splats inside this " + sh + " (points deleted with the Cleanup tool are excluded)",
       shape: sh,
       points_inside: n,
-      world: { center: c.map(r4), size: s.map(r4), yaw_degrees_about_up: yaw, note: "world: x right, y up, z toward the viewer; size = full width x height x depth in metres, in the box's own turned frame" },
-      splat_file: { center: [r4(c[0]), r4(-c[2]), r4(c[1])], size: [r4(s[0]), r4(s[2]), r4(s[1])], yaw_degrees_about_z: yaw, note: "same box in the splat's own axes: x, y = -world z, z = up = world y (matches the 'splat' line of the coordinates readout)" },
+      world: { center: c.map(r4), size: s.map(r4), yaw_degrees_about_up: yaw, pitch_degrees: pitch, roll_degrees: roll, box_axes: bAxes.map((v) => v.map(r4)), note: "world: x right, y up, z toward the viewer. size = [width, height, depth] in metres along the box's own axes. box_axes = those three axes as unit vectors [x, up, z]. The turn is yaw about up, then pitch, then roll (three.js Euler order YXZ)." },
+      splat_file: { center: [r4(c[0]), r4(-c[2]), r4(c[1])], size: s.map(r4), box_axes: bAxes.map((v) => [r4(v[0]), r4(-v[2]), r4(v[1])]), note: "the same box in the splat file's own axes (x, y = -world z, z = up = world y; matches the 'splat' line of the coordinates readout). size is still [width, height, depth] along box_axes [x, up, z]; a point is inside when its offset from the centre, projected on each axis, is within half that size." },
       mesh_local_center: lc.toArray().map(r4),
       splat: SPLAT_URL
     };
@@ -3326,7 +3340,9 @@ if (AUTHOR) {
   for (const [id, i] of [["boxW", 0], ["boxH", 1], ["boxD", 2]]) $(id).addEventListener("input", (e) => { const v = Number(e.target.value); if (v >= 0.05 && v <= 60) { pushUndoSoon(); if (boxState.shape === "sphere") boxState.s = [v, v, v]; else boxState.s[i] = v; boxEdited(); } });
   $("boxYaw").addEventListener("input", (e) => { pushUndoSoon(); boxState.yaw = Number(e.target.value); $("boxYawV").textContent = boxState.yaw + "°"; boxEdited(); });
   $("boxNew").addEventListener("click", () => { pushUndo(); boxCreate(); });
-  $("boxFace").addEventListener("click", () => { pushUndo(); boxState.yaw = viewYaw(); boxApply(); boxInputs(); drawBox(); });
+  $("boxPitch").addEventListener("input", (e) => { pushUndoSoon(); boxState.pitch = Number(e.target.value); $("boxPitchV").textContent = boxState.pitch + "°"; boxEdited(); });
+  $("boxRoll").addEventListener("input", (e) => { pushUndoSoon(); boxState.roll = Number(e.target.value); $("boxRollV").textContent = boxState.roll + "°"; boxEdited(); });
+  $("boxFace").addEventListener("click", () => { pushUndo(); boxState.yaw = viewYaw(); boxState.pitch = boxState.roll = 0; boxApply(); boxInputs(); drawBox(); });
   // hold down on a letter (or on the box itself) and drag sideways to change the number, like in Figma. Shift = fine, Alt = coarse. A plain click still types.
   for (const id of ["boxX", "boxY", "boxZ", "boxW", "boxH", "boxD"]) {
     const inp = $(id), lab = inp.closest("label");
@@ -3474,10 +3490,11 @@ if (AUTHOR) {
     return Math.abs(den) < 1e-4 ? null : (b * ee - dd) / den;
   }
   // the pointer's angle around the cube's centre in the horizontal plane (0 when pointing along the cube's x axis at turn 0); null if the view is edge-on
-  function ringAngle(ray, d) {
+  function ringAngle(ray, d) { // the pointer's angle round the ring's axis (right-handed about d.n, measured from d.bu towards d.bv)
     const p = ray.intersectPlane(d.plane, _p);
     if (!p) return null;
-    return Math.atan2(-(p.z - d.c0[2]), p.x - d.c0[0]);
+    const rx = p.x - d.c0[0], ry = p.y - d.c0[1], rz = p.z - d.c0[2];
+    return Math.atan2(rx * d.bv.x + ry * d.bv.y + rz * d.bv.z, rx * d.bu.x + ry * d.bu.y + rz * d.bu.z);
   }
   // Picking works in screen pixels, so a handle is grabbed when the pointer is merely NEAR it (not exactly on a thin arrow or dot).
   const _sp = new THREE.Vector3(), _sq = new THREE.Vector3();
@@ -3512,13 +3529,15 @@ if (AUTHOR) {
       const c = a && toScreen(boxObj.localToWorld(t), _sq); if (!a || !c) continue;
       consider(7 + ax, segDist(x, y, a.x, a.y, c.x, c.y), PICK_R.arrow, 4); // slight bias so a dot wins when both are close
     }
-    const R = U.ring; // turn ring: the whole circle
-    if (R.rg.visible) {
-      const r = parseFloat(R.key) || 1, y0 = R.rg.position.y; let prev = null;
+    for (const R of U.rings) { // turn rings: the whole circle of each
+      if (!R.rg.visible) continue;
+      const r = parseFloat(R.key) || 1, o = R.rg.position; let prev = null;
       for (let k = 0; k <= 48; k++) {
-        const th = (k / 48) * Math.PI * 2, p = toScreen(boxObj.localToWorld(new THREE.Vector3(Math.cos(th) * r, y0, Math.sin(th) * r)), _sp);
+        const th = (k / 48) * Math.PI * 2, cs = Math.cos(th) * r, sn = Math.sin(th) * r;
+        const lp = R.axis === "y" ? new THREE.Vector3(cs, o.y, sn) : R.axis === "x" ? new THREE.Vector3(o.x, cs, sn) : new THREE.Vector3(cs, sn, o.z);
+        const p = toScreen(boxObj.localToWorld(lp), _sp);
         const cur = p ? [p.x, p.y] : null;
-        if (prev && cur) consider(10, segDist(x, y, prev[0], prev[1], cur[0], cur[1]), PICK_R.ring, 8);
+        if (prev && cur) consider(R.h, segDist(x, y, prev[0], prev[1], cur[0], cur[1]), PICK_R.ring, 8);
         prev = cur;
       }
     }
@@ -3538,10 +3557,12 @@ if (AUTHOR) {
     pushUndo();
     bdown = null;
     boxDrag = { h, c0: boxState.c.slice(), s0: boxState.s.slice() };
-    if (h === 10) {
-      // turn ring: work in the horizontal plane through the cube's centre and track the pointer's angle around it
-      boxDrag.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(WORLD_UP, new THREE.Vector3().fromArray(boxState.c));
-      boxDrag.yaw0 = boxState.yaw;
+    if (h >= 10) {
+      // a turn ring: work in the plane through the cube's centre that the ring lies in, and track the pointer's angle round its axis
+      const q0 = boxQuatOf(boxState), V = THREE.Vector3;
+      const [ax, bu, bv] = h === 10 ? [new V(0, 1, 0), new V(1, 0, 0), new V(0, 0, -1)] : h === 11 ? [new V(1, 0, 0), new V(0, 1, 0), new V(0, 0, 1)] : [new V(0, 0, 1), new V(1, 0, 0), new V(0, 1, 0)]; // axis, then two in-plane directions with bu x bv = axis
+      boxDrag.q0 = q0; boxDrag.ax = ax; boxDrag.n = ax.clone().applyQuaternion(q0); boxDrag.bu = bu.applyQuaternion(q0); boxDrag.bv = bv.applyQuaternion(q0);
+      boxDrag.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(boxDrag.n, new THREE.Vector3().fromArray(boxState.c));
       boxDrag.a0 = ringAngle(rayAt(e.clientX, e.clientY).ray, boxDrag);
       if (boxDrag.a0 == null) { boxDrag = null; return; }
     } else if (h === 6) {
@@ -3551,7 +3572,7 @@ if (AUTHOR) {
       boxDrag.off = p0 ? p0.sub(new THREE.Vector3().fromArray(boxState.c)) : new THREE.Vector3();
     } else {
       const a = BOX_AXES[h >= 7 ? (h - 7) * 2 : h];
-      boxDrag.u = new THREE.Vector3(a[0], a[1], a[2]).applyAxisAngle(WORLD_UP, (boxState.yaw * Math.PI) / 180);
+      boxDrag.u = new THREE.Vector3(a[0], a[1], a[2]).applyQuaternion(boxQuatOf(boxState));
       if (h >= 7) boxDrag.t0 = axisT(rayAt(e.clientX, e.clientY).ray, boxDrag.c0, boxDrag.u) ?? 0; // an arrow slides the whole cube along its axis
       else boxDrag.tf0 = axisT(rayAt(e.clientX, e.clientY).ray, boxDrag.c0, boxDrag.u); // resize: where along the axis the pointer grabbed
     }
@@ -3559,13 +3580,15 @@ if (AUTHOR) {
   window.addEventListener("pointermove", (e) => {
     if (!boxDrag) return;
     const ray = rayAt(e.clientX, e.clientY).ray, d = boxDrag;
-    if (d.h === 10) {
+    if (d.h >= 10) {
       const a = ringAngle(ray, d);
       if (a == null) return;
-      let yaw = d.yaw0 + ((a - d.a0) * 180) / Math.PI;
-      if (e.shiftKey) yaw = Math.round(yaw / 15) * 15;
-      yaw = ((((yaw + 180) % 360) + 360) % 360) - 180; // keep it in the slider's -180..180
-      boxState.yaw = Math.round(yaw * 10) / 10;
+      // turn about the ring's own axis, then read the result back as yaw / tilt / lean
+      const q = d.q0.clone().multiply(new THREE.Quaternion().setFromAxisAngle(d.ax, a - d.a0));
+      const eu = new THREE.Euler().setFromQuaternion(q, "YXZ"), K = 180 / Math.PI;
+      let yaw = eu.y * K, pitch = eu.x * K, roll = eu.z * K;
+      if (e.shiftKey) { yaw = Math.round(yaw / 15) * 15; pitch = Math.round(pitch / 15) * 15; roll = Math.round(roll / 15) * 15; }
+      boxState.yaw = Math.round(yaw * 10) / 10; boxState.pitch = Math.round(pitch * 10) / 10; boxState.roll = Math.round(roll * 10) / 10;
       boxApply(); boxInputs(); drawBox();
       return;
     }
